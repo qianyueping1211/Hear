@@ -228,10 +228,22 @@ jobs:
           })
           app["versions"] = versions[:10]
           p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          qnq_p = pathlib.Path("docs/qnq.json")
+          if qnq_p.exists():
+              qnq = json.loads(qnq_p.read_text(encoding="utf-8"))
+              qapp = qnq["apps"][0]
+              qapp["bundleIdentifier"] = bundle_id
+              qapp["version"] = ver
+              qapp["versionDate"] = now.replace("Z", "+00:00")
+              qapp["versionDescription"] = msg
+              qapp["downloadURL"] = dl
+              qapp["size"] = str(size)
+              qnq_p.write_text(json.dumps(qnq, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/sidestore.json
+          git add docs/sidestore.json docs/qnq.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(sidestore): update source for v${VER} [no release]"
             git pull --rebase origin main || true

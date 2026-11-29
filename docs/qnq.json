@@ -1,0 +1,25 @@
+{
+  "name": "听见 Hear 官方源",
+  "message": "听见 (Hear) iOS 实时语音翻译官方发布源，每次发布新版本自动同步更新。",
+  "identifier": "hear.yueping1211.asia.source",
+  "sourceURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/qnq.json",
+  "sourceicon": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
+  "payURL": "",
+  "unlockURL": "",
+  "apps": [
+    {
+      "name": "听见",
+      "bundleIdentifier": "hear.yueping1211.asia.app",
+      "type": 1,
+      "version": "0.4.164",
+      "versionDate": "2026-11-27T12:14:07+00:00",
+      "versionDescription": "全模式支持灵动岛与锁屏实时字幕，支持离线语音识别、多语言翻译、实时修订高亮与会议总结。",
+      "lock": "0",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.164/Hear-iOS-0.4.164.ipa",
+      "isLanZouCloud": "0",
+      "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
+      "tintColor": "0F766E",
+      "size": "28380520"
+    }
+  ]
+}

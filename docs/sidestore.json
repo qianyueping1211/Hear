@@ -1,12 +1,13 @@
 {
   "name": "听见 Hear 官方源",
   "identifier": "hear.yueping1211.asia.source",
+  "sourceURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/sidestore.json",
   "subtitle": "听见 Hear iOS 实时语音翻译官方发布源",
-  "description": "由 GitHub Actions 自动同步发布的听见 Hear 官方软件源（支持 SideStore / AltStore / 全能签 ESign / Feather）。",
+  "description": "由 GitHub Actions 自动同步发布的听见 Hear 官方软件源（支持 SideStore / AltStore / 轻松签 ESign / Feather）。",
   "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
   "icon": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
   "website": "https://github.com/qianyueping1211/Hear",
-  "tintColor": "#0F766E",
+  "tintColor": "0F766E",
   "news": [],
   "userInfo": {},
   "apps": [
