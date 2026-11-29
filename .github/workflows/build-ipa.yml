@@ -212,7 +212,7 @@ jobs:
           app = data["apps"][0]
           app["bundleIdentifier"] = bundle_id
           app["version"] = ver
-          app["versionDate"] = now
+          app["versionDate"] = now[:10]
           app["versionDescription"] = msg
           app["downloadURL"] = dl
           app["size"] = size

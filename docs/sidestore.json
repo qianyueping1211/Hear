@@ -1,10 +1,14 @@
 {
   "name": "听见 Hear 官方源",
+  "identifier": "hear.yueping1211.asia.source",
   "subtitle": "听见 Hear iOS 实时语音翻译官方发布源",
-  "description": "由 GitHub Actions 自动同步发布的听见 Hear 官方 SideStore / AltStore 软件源。",
+  "description": "由 GitHub Actions 自动同步发布的听见 Hear 官方软件源（支持 SideStore / AltStore / 全能签 ESign / Feather）。",
   "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
+  "icon": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
   "website": "https://github.com/qianyueping1211/Hear",
   "tintColor": "#0F766E",
+  "news": [],
+  "userInfo": {},
   "apps": [
     {
       "name": "听见",
@@ -16,7 +20,7 @@
       "tintColor": "#0F766E",
       "category": "utilities",
       "version": "0.4.164",
-      "versionDate": "2026-11-27T12:14:07Z",
+      "versionDate": "2026-11-27",
       "versionDescription": "全模式支持灵动岛与锁屏实时字幕，支持离线语音识别、多语言翻译、实时修订高亮与会议总结。",
       "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.164/Hear-iOS-0.4.164.ipa",
       "size": 28380520,
