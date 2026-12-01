@@ -37,7 +37,12 @@ targets:
     info:
       path: Hear/Info.plist
       properties:
-        CFBundleDisplayName: 听见
+        CFBundleDisplayName: Hear
+        LSHasLocalizedDisplayName: true
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+          - zh-Hant
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         HearSourceRevision: "$(HEAR_SOURCE_REVISION)"
@@ -86,7 +91,12 @@ targets:
     info:
       path: HearLiveActivity/Info.plist
       properties:
-        CFBundleDisplayName: 听见实时翻译
+        CFBundleDisplayName: Hear Live Activity
+        LSHasLocalizedDisplayName: true
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+          - zh-Hant
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
