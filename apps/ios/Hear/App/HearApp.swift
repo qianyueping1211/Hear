@@ -9,6 +9,19 @@ struct HearApp: App {
         let revision = Bundle.main.infoDictionary?["HearSourceRevision"] as? String ?? "-"
         AppLog.appendDirect("启动版本：构建 \(build)，提交 \(revision)", .info)
         SystemDiagnostics.start()
+        // 启动时立刻清理上一次进程被杀/异常退出后遗留在系统里的灵动岛，避免重新打开 App 时灵动岛仍显示「实时翻译中」
+        Task { @MainActor in
+            HearLiveActivityController.shared.dismissAll()
+        }
+        // 上滑杀掉后台 App 时同步结束灵动岛（预留最多 1.5 秒完成 XPC 通信）
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            CrashGuard.shared.clearMarker()
+            MainActor.assumeIsolated {
+                HearLiveActivityController.shared.dismissAllSynchronously()
+            }
+        }
         // 退到后台：正常结束，把"正在运行"的标记删掉
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
