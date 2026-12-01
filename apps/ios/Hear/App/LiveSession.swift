@@ -283,9 +283,15 @@ final class LiveSession: ObservableObject {
     ///   · 都没有（全是苹果自带、在线那边也是空的）→ 本地模型
     ///     （得让用户看到下载入口，不然模型没法下）
     var preferredModelTab: Int {
-        // 声音克隆的开关关着的时候不算一个引擎
+        // 声音克隆的开关关着的时候不算一个引擎；直连 Edge-TTS 不依赖自建云端服务器，也不算云端引擎
         var engines = [asrEngine, translationEngine]
-        if voiceClone { engines.append(voiceCloneCloud ? "cloud" : "local") }
+        if voiceClone {
+            if !voiceCloneCloud {
+                engines.append("local")
+            } else if cloudCloneModel != "edge_tts" {
+                engines.append("cloud")
+            }
+        }
         if engines.contains(where: { Self.isLocalEngine($0) }) { return 0 }
         if engines.contains("cloud") { return 1 }
         // 没有本地引擎，但在线模型已经配好了（填过地址）→ 直接进在线模型
@@ -710,14 +716,15 @@ final class LiveSession: ObservableObject {
         rightEar = d.string(forKey: "rightEar") ?? "B"
         let savedVoicePref = d.string(forKey: "systemVoicePreference") ?? "auto"
         systemVoicePreference = (savedVoicePref == "male" || savedVoicePref == "female") ? savedVoicePref : "auto"
-        voiceClone = d.object(forKey: "voiceClone") as? Bool ?? false
-        // 界面已隐藏本地 ZipVoice，统一固定走云端声音克隆（本地代码保留，后续如需恢复可重新放开）
+        // 新装默认开启声音合成并直连微软 Edge-TTS（配合苹果自带识别+翻译，开箱即用免下载模型）
+        voiceClone = d.object(forKey: "voiceClone") as? Bool ?? true
+        // 界面已隐藏本地 ZipVoice，统一固定走云端/直连声音合成（本地代码保留，后续如需恢复可重新放开）
         voiceCloneCloud = true
         if d.object(forKey: "voiceCloneCloud") as? Bool == false {
             d.set(true, forKey: "voiceCloneCloud")
         }
-        let savedCloudCloneModel = d.string(forKey: "cloudCloneModel") ?? "qwen3"
-        cloudCloneModel = (savedCloudCloneModel == "edge_tts") ? "edge_tts" : "qwen3"
+        let savedCloudCloneModel = d.string(forKey: "cloudCloneModel") ?? "edge_tts"
+        cloudCloneModel = (savedCloudCloneModel == "qwen3") ? "qwen3" : "edge_tts"
         // init 里属性还没初始化完，只能用局部变量，不能直接读 self.cloudAddress
         let cloudAddr = d.string(forKey: "cloudAddress") ?? ""
         cloudAddress = cloudAddr

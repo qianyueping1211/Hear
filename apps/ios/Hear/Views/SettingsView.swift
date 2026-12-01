@@ -38,7 +38,7 @@ struct SettingsView: View {
     private func checkLocalNetwork() {
         let usesCloud = session.asrEngine == "cloud"
             || session.translationEngine == "cloud"
-            || (session.voiceClone && session.voiceCloneCloud)
+            || (session.voiceClone && session.voiceCloneCloud && session.cloudCloneModel != "edge_tts")
         guard usesCloud else { return }
         let addr = session.cloudAddress
         guard !addr.isEmpty else { return }
