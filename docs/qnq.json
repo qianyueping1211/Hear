@@ -11,15 +11,15 @@
       "name": "听见",
       "bundleIdentifier": "hear.yueping1211.asia.app",
       "type": 1,
-      "version": "0.4.168",
-      "versionDate": "2026-12-01T11:15:53+00:00",
-      "versionDescription": "feat(ios): default fresh installs to Apple ASR + Apple Translation + Direct Edge-TTS (v0.4.168)",
+      "version": "0.4.169",
+      "versionDate": "2026-12-01T11:47:24+00:00",
+      "versionDescription": "fix(ios): use UIKit UIDocumentPickerViewController(asCopy: true) and declare GGUF UTType for model import (v0.4.169)",
       "lock": "0",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.168/Hear-iOS-0.4.168.ipa",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.169/Hear-iOS-0.4.169.ipa",
       "isLanZouCloud": "0",
       "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
       "tintColor": "0F766E",
-      "size": "28387938"
+      "size": "28394303"
     }
   ]
 }
