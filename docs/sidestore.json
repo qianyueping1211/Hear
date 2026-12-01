@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.164",
-      "versionDate": "2026-11-27",
-      "versionDescription": "全模式支持灵动岛与锁屏实时字幕，支持离线语音识别、多语言翻译、实时修订高亮与会议总结。",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.164/Hear-iOS-0.4.164.ipa",
-      "size": 28380520,
+      "version": "0.4.166",
+      "versionDate": "2026-12-01",
+      "versionDescription": "fix(ios): use ASCII CFBundleDisplayName with zh InfoPlist.strings to fix AltStore Error 3009 (v0.4.166)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.166/Hear-iOS-0.4.166.ipa",
+      "size": 28384027,
       "versions": [
+        {
+          "version": "0.4.166",
+          "date": "2026-12-01T08:14:34Z",
+          "localizedDescription": "fix(ios): use ASCII CFBundleDisplayName with zh InfoPlist.strings to fix AltStore Error 3009 (v0.4.166)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.166/Hear-iOS-0.4.166.ipa",
+          "size": 28384027,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.164",
           "date": "2026-11-27T12:14:07Z",

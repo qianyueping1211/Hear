@@ -11,15 +11,15 @@
       "name": "听见",
       "bundleIdentifier": "hear.yueping1211.asia.app",
       "type": 1,
-      "version": "0.4.164",
-      "versionDate": "2026-11-27T12:14:07+00:00",
-      "versionDescription": "全模式支持灵动岛与锁屏实时字幕，支持离线语音识别、多语言翻译、实时修订高亮与会议总结。",
+      "version": "0.4.166",
+      "versionDate": "2026-12-01T08:14:34+00:00",
+      "versionDescription": "fix(ios): use ASCII CFBundleDisplayName with zh InfoPlist.strings to fix AltStore Error 3009 (v0.4.166)",
       "lock": "0",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.164/Hear-iOS-0.4.164.ipa",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.166/Hear-iOS-0.4.166.ipa",
       "isLanZouCloud": "0",
       "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
       "tintColor": "0F766E",
-      "size": "28380520"
+      "size": "28384027"
     }
   ]
 }
