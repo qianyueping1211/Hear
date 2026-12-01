@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
@@ -6,9 +7,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject var session: LiveSession
     @Environment(\.dismiss) private var dismiss
-    @State private var importFileKind: LiveSession.ModelKind?
-    @State private var importFolderKind: LiveSession.ModelKind?
-    @State private var lastImportKind: LiveSession.ModelKind = .translation
+    @State private var importRequest: ModelImportRequest?
     @State private var confirmKind: LiveSession.ModelKind?
     /// 正在配置哪个本地模型
     @State private var localEdit: LocalEdit?
@@ -407,21 +406,19 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
             }
-            // 导入文件（.gguf / .zip）：使用 .item，避免混合 .folder 导致 iOS 文件选择器把 .zip / .gguf 全部置灰
-            .fileImporter(isPresented: Binding(get: { importFileKind != nil },
-                                               set: { if !$0 { importFileKind = nil } }),
-                          allowedContentTypes: [.item]) { result in
-                guard case .success(let url) = result else { return }
-                importSelectedModel(url, kind: lastImportKind)
-            }
-            // 导入已解压的模型文件夹（挂在独立 background 视图上，避免同一视图双 .fileImporter 互相顶掉）
+            // 使用 UIKit UIDocumentPickerViewController：
+            // 文件模式用 asCopy: true（解决 SwiftUI .fileImporter 强制 asCopy: false 导致
+            // 飞牛/NAS/iCloud/第三方文件提供器里 .zip 和 .gguf 全部置灰不可选的问题）
             .background(
                 Color.clear
-                    .fileImporter(isPresented: Binding(get: { importFolderKind != nil },
-                                                       set: { if !$0 { importFolderKind = nil } }),
-                                  allowedContentTypes: [.folder]) { result in
-                        guard case .success(let url) = result else { return }
-                        importSelectedModel(url, kind: lastImportKind)
+                    .sheet(item: $importRequest) { req in
+                        ModelDocumentPicker(folder: req.folder) { url in
+                            importRequest = nil
+                            if let url {
+                                importSelectedModel(url, kind: req.kind, isTemporaryCopy: !req.folder)
+                            }
+                        }
+                        .ignoresSafeArea()
                     }
             )
         }
@@ -464,7 +461,7 @@ struct SettingsView: View {
 
     private var shouldRefreshCloudModels: Bool {
         modelTab == 1 && cloudEdit == nil && localEdit == nil &&
-            confirmKind == nil && importFileKind == nil && importFolderKind == nil
+            confirmKind == nil && importRequest == nil
     }
 
     static func timeText(_ d: Date) -> String {
@@ -719,19 +716,19 @@ struct SettingsView: View {
             lastKind = k
             confirmKind = k
         case .importFile(let k):
-            lastImportKind = k
-            importFileKind = k
+            importRequest = ModelImportRequest(kind: k, folder: false)
         case .importFolder(let k):
-            lastImportKind = k
-            importFolderKind = k
+            importRequest = ModelImportRequest(kind: k, folder: true)
         }
     }
 
-    private func importSelectedModel(_ url: URL, kind: LiveSession.ModelKind) {
+    private func importSelectedModel(_ url: URL, kind: LiveSession.ModelKind,
+                                     isTemporaryCopy: Bool = false) {
         Task {
             let access = url.startAccessingSecurityScopedResource()
             defer {
                 if access { url.stopAccessingSecurityScopedResource() }
+                if isTemporaryCopy { try? FileManager.default.removeItem(at: url) }
             }
             var prepared: LocalModelImport.Prepared?
             do {
@@ -1282,6 +1279,57 @@ enum LocalEditAction {
     case download(LiveSession.ModelKind)
     case importFile(LiveSession.ModelKind)
     case importFolder(LiveSession.ModelKind)
+}
+
+struct ModelImportRequest: Identifiable {
+    let id = UUID()
+    let kind: LiveSession.ModelKind
+    let folder: Bool
+}
+
+/// UIKit 文档选择器：文件导入使用 asCopy: true，确保本地/iCloud/NAS/第三方网盘中的 .zip 与 .gguf 均可点选
+private struct ModelDocumentPicker: UIViewControllerRepresentable {
+    let folder: Bool
+    let onFinish: (URL?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let vc: UIDocumentPickerViewController
+        if folder {
+            vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        } else {
+            let gguf = UTType(filenameExtension: "gguf") ?? .data
+            vc = UIDocumentPickerViewController(
+                forOpeningContentTypes: [gguf, .zip, .archive, .data, .content, .item],
+                asCopy: true
+            )
+        }
+        vc.allowsMultipleSelection = false
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onFinish: (URL?) -> Void
+        private var finished = false
+
+        init(onFinish: @escaping (URL?) -> Void) { self.onFinish = onFinish }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard !finished else { return }
+            finished = true
+            onFinish(urls.first)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            guard !finished else { return }
+            finished = true
+            onFinish(nil)
+        }
+    }
 }
 
 /// 本地模型的配置：下载 / 重新下载、本地导入

@@ -64,6 +64,14 @@ targets:
         NSSupportsLiveActivities: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: hear.yueping1211.asia.gguf
+            UTTypeDescription: GGUF Model File
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - gguf
         UIBackgroundModes:
           - audio
     settings:
