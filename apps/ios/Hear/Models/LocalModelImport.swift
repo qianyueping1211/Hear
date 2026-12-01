@@ -39,6 +39,12 @@ enum LocalModelImport {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         do {
             try extractCheckedArchive(url, into: root, kind: kind)
+            if kind == .translation {
+                guard let gguf = findGGUFFile(in: root) else {
+                    throw Failure.noMatchingFolder(kind)
+                }
+                return Prepared(source: gguf, cleanupRoot: root)
+            }
             guard let folder = findModelFolder(in: root, kind: kind) else {
                 throw Failure.noMatchingFolder(kind)
             }
@@ -106,6 +112,23 @@ enum LocalModelImport {
     static func cleanup(_ prepared: Prepared) {
         guard let root = prepared.cleanupRoot else { return }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    private static func findGGUFFile(in root: URL) -> URL? {
+        guard let e = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        var candidates: [URL] = []
+        for case let url as URL in e {
+            if url.pathExtension.lowercased() == "gguf",
+               (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                candidates.append(url)
+            }
+        }
+        candidates.sort { $0.pathComponents.count < $1.pathComponents.count }
+        return candidates.first
     }
 
     private static func findModelFolder(in root: URL, kind: LiveSession.ModelKind) -> URL? {

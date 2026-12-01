@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject var session: LiveSession
     @Environment(\.dismiss) private var dismiss
-    @State private var importKind: LiveSession.ModelKind?
+    @State private var importFileKind: LiveSession.ModelKind?
+    @State private var importFolderKind: LiveSession.ModelKind?
     @State private var lastImportKind: LiveSession.ModelKind = .translation
     @State private var confirmKind: LiveSession.ModelKind?
     /// 正在配置哪个本地模型
@@ -394,9 +395,8 @@ struct SettingsView: View {
                                 progress: session.bgDownloadProgress,
                                 gguf: ggufSelection,
                                 onClearCache: { Task { await CloneCache.shared.clear() } },
-                                onPick: { download in
-                                    localEditAction = download
-                                        ? .download(e.kind) : .importFile(e.kind)
+                                onAction: { action in
+                                    localEditAction = action
                                 })
                     .environmentObject(session)
                     .presentationDetents([.medium])
@@ -407,15 +407,23 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
             }
-            // 导入：翻译模型选 .gguf 文件，语音识别模型选文件夹
-            .fileImporter(isPresented: Binding(get: { importKind != nil },
-                                               set: { if !$0 { importKind = nil } }),
-                          allowedContentTypes: lastImportKind == .translation
-                              ? [UTType(filenameExtension: "gguf") ?? .data, .data]
-                              : [UTType.folder, .zip]) { result in
+            // 导入文件（.gguf / .zip）：使用 .item，避免混合 .folder 导致 iOS 文件选择器把 .zip / .gguf 全部置灰
+            .fileImporter(isPresented: Binding(get: { importFileKind != nil },
+                                               set: { if !$0 { importFileKind = nil } }),
+                          allowedContentTypes: [.item]) { result in
                 guard case .success(let url) = result else { return }
                 importSelectedModel(url, kind: lastImportKind)
             }
+            // 导入已解压的模型文件夹（挂在独立 background 视图上，避免同一视图双 .fileImporter 互相顶掉）
+            .background(
+                Color.clear
+                    .fileImporter(isPresented: Binding(get: { importFolderKind != nil },
+                                                       set: { if !$0 { importFolderKind = nil } }),
+                                  allowedContentTypes: [.folder]) { result in
+                        guard case .success(let url) = result else { return }
+                        importSelectedModel(url, kind: lastImportKind)
+                    }
+            )
         }
         // 本地网络权限没开：弹提示告诉用户去哪儿开。
         // （挂在 NavigationStack 上：里面的 Form 上已经有一个 .alert 了，
@@ -456,7 +464,7 @@ struct SettingsView: View {
 
     private var shouldRefreshCloudModels: Bool {
         modelTab == 1 && cloudEdit == nil && localEdit == nil &&
-            confirmKind == nil && importKind == nil
+            confirmKind == nil && importFileKind == nil && importFolderKind == nil
     }
 
     static func timeText(_ d: Date) -> String {
@@ -712,7 +720,10 @@ struct SettingsView: View {
             confirmKind = k
         case .importFile(let k):
             lastImportKind = k
-            importKind = k
+            importFileKind = k
+        case .importFolder(let k):
+            lastImportKind = k
+            importFolderKind = k
         }
     }
 
@@ -1270,6 +1281,7 @@ enum LocalEdit: Identifiable, Hashable {
 enum LocalEditAction {
     case download(LiveSession.ModelKind)
     case importFile(LiveSession.ModelKind)
+    case importFolder(LiveSession.ModelKind)
 }
 
 /// 本地模型的配置：下载 / 重新下载、本地导入
@@ -1288,8 +1300,8 @@ struct LocalModelSheet: View {
     let gguf: Binding<String>
     /// 声音克隆：清缓存
     let onClearCache: () -> Void
-    /// true = 下载 / 重新下载，false = 本地导入 / 重新导入
-    let onPick: (Bool) -> Void
+    /// 选择的动作（下载 / 导入文件 / 导入文件夹）
+    let onAction: (LocalEditAction) -> Void
 
     var body: some View {
         NavigationStack {
@@ -1326,25 +1338,42 @@ struct LocalModelSheet: View {
                     Text(title)
                 } footer: {
                     Text(kind == .translation
-                         ? "本地导入：选一个 .gguf 模型文件。"
-                         : "本地导入：可以选择模型文件夹，也可以直接选择 ZIP 压缩包。")
+                         ? "本地导入：可选择 .gguf 模型文件或包含 .gguf 的 ZIP 压缩包。"
+                         : "本地导入：可直接导入 ZIP 压缩包，或导入已解压的模型文件夹。")
                 }
 
                 Section {
                     Button {
-                        onPick(true)
+                        onAction(.download(kind))
                         dismiss()
                     } label: {
                         Label(session.isModelDownloadPaused(kind) ? "继续下载" : (installed ? "重新下载" : "下载"),
                               systemImage: installed ? "arrow.clockwise" : "arrow.down.circle")
                     }
                     .disabled(session.bgDownloading)
-                    Button {
-                        onPick(false)
-                        dismiss()
-                    } label: {
-                        Label(installed ? "重新导入" : "本地导入",
-                              systemImage: "square.and.arrow.up")
+                    if kind == .translation {
+                        Button {
+                            onAction(.importFile(kind))
+                            dismiss()
+                        } label: {
+                            Label(installed ? "重新导入 (.gguf / .zip)" : "本地导入 (.gguf / .zip)",
+                                  systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        Button {
+                            onAction(.importFile(kind))
+                            dismiss()
+                        } label: {
+                            Label(installed ? "重新导入 ZIP 压缩包" : "导入 ZIP 压缩包",
+                                  systemImage: "doc.zipper")
+                        }
+                        Button {
+                            onAction(.importFolder(kind))
+                            dismiss()
+                        } label: {
+                            Label(installed ? "重新导入模型文件夹" : "导入模型文件夹",
+                                  systemImage: "folder")
+                        }
                     }
                     if kind == .voiceClone {
                         Button("清空声音克隆缓存", role: .destructive) {
