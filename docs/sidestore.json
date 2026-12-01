@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.166",
+      "version": "0.4.168",
       "versionDate": "2026-12-01",
-      "versionDescription": "fix(ios): use ASCII CFBundleDisplayName with zh InfoPlist.strings to fix AltStore Error 3009 (v0.4.166)",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.166/Hear-iOS-0.4.166.ipa",
-      "size": 28384027,
+      "versionDescription": "feat(ios): default fresh installs to Apple ASR + Apple Translation + Direct Edge-TTS (v0.4.168)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.168/Hear-iOS-0.4.168.ipa",
+      "size": 28387938,
       "versions": [
+        {
+          "version": "0.4.168",
+          "date": "2026-12-01T11:15:53Z",
+          "localizedDescription": "feat(ios): default fresh installs to Apple ASR + Apple Translation + Direct Edge-TTS (v0.4.168)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.168/Hear-iOS-0.4.168.ipa",
+          "size": 28387938,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.166",
           "date": "2026-12-01T08:14:34Z",
