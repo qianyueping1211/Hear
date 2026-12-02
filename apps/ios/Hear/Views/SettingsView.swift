@@ -171,12 +171,9 @@ struct SettingsView: View {
                         // 本地声音克隆（ZipVoice）代码保留，界面暂隐藏
                         // 选哪个 .gguf、清缓存，都放到各自的"配置"窗口里
                     } else {
-                        // 各云端模型独立配置（不再使用统一通用地址）
+                        // 各云端模型独立配置（保持单行简洁，不附带具体模型名避免换行）
                         ForEach(CloudModel.allCases) { m in
-                            let rowTitle = (m == .asr && session.cloudASRProvider == "qwen_realtime")
-                                ? "语音识别（阿里云 Qwen3-ASR）"
-                                : m.title
-                            cloudRow(title: rowTitle, icon: m.icon,
+                            cloudRow(title: m.title, icon: m.icon,
                                      status: session.cloudStatusText(m),
                                      configured: isCloudModelConfigured(m)) {
                                 cloudEdit = .model(m)
@@ -358,10 +355,16 @@ struct SettingsView: View {
                     catch { return }
                 }
             }
-            .sheet(isPresented: $showCloudPicker) {
-                CloudFolderPicker { url in cloud.setFolder(url) }
-                    .ignoresSafeArea()
-            }
+            .background(
+                Color.clear
+                    .sheet(isPresented: $showCloudPicker) {
+                        CloudFolderPicker { url in
+                            showCloudPicker = false
+                            if let url { cloud.setFolder(url) }
+                        }
+                        .ignoresSafeArea()
+                    }
+            )
             .sheet(isPresented: $showVoiceSampleRecorder) {
                 VoiceSampleRecorderSheet()
             }
@@ -375,7 +378,7 @@ struct SettingsView: View {
                 }
                 Button("以后再说", role: .cancel) {}
             } message: {
-                Text("允许「听见」访问 iCloud 云盘，把设置和对话记录同步到云盘里的「听见」文件夹。\n只需要授权一次，以后不用再管。")
+                Text("请在接下来的界面进入「iCloud 云盘」，点进一个子文件夹（例如「听见」，没有可先新建）后再点右上角「打开」完成授权。\n只需要授权一次，以后不用再管。")
             }
             // 云端模型里某一项的配置
             .sheet(item: $cloudEdit) { e in
@@ -914,8 +917,8 @@ struct CloudEditSheet: View {
                 if target.model == .asr {
                     Section {
                         Picker("模型提供方", selection: $asrProvider) {
-                            Text("自建服务（SenseVoice + Whisper）").tag("self_hosted")
-                            Text("阿里云百炼（Qwen3-ASR 实时）").tag("qwen_realtime")
+                            Text("自建").tag("self_hosted")
+                            Text("阿里云 Qwen3-ASR").tag("qwen_realtime")
                         }
                     } header: {
                         Text("云端语音识别模型")

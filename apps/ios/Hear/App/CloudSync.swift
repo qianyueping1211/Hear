@@ -940,33 +940,26 @@ final class CloudSync: ObservableObject {
 /// 选 iCloud 云盘里的文件夹（系统的文件选择器，只能选文件夹）
 /// 打开时直接定位到 iCloud 云盘，不用手动切过去
 struct CloudFolderPicker: UIViewControllerRepresentable {
-    let onPick: (URL) -> Void
+    let onPick: (URL?) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        let vc = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         vc.allowsMultipleSelection = false
         vc.delegate = context.coordinator
-        // 定位到 iCloud 云盘
+        // 仅在 App 拥有有效 iCloud 容器时才预设目录；避免传入受限系统路径导致「打开」按钮置灰不可点
         if let root = Self.iCloudDriveURL() {
             vc.directoryURL = root
         }
         return vc
     }
 
-    /// iCloud 云盘的根目录（文件选择器打开时直接定位到这里）
     static func iCloudDriveURL() -> URL? {
-        // 1) App 自己的 iCloud 容器（有 iCloud 权限时才有）
-        if let container = FileManager.default.url(forUbiquityContainerIdentifier: nil) {
-            let docs = container.appendingPathComponent("Documents", isDirectory: true)
-            if FileManager.default.fileExists(atPath: docs.path) { return docs }
-            return container
+        guard let container = FileManager.default.url(forUbiquityContainerIdentifier: nil) else {
+            return nil
         }
-        // 2) 系统里 iCloud 云盘挂载的地方（所有 App 的云盘文件夹都在这个共享目录下）。
-        //    文件选择器读的是系统自己给的路径，所以这么写不算越权；
-        //    万一这个路径变了，定位不到也只是回到「上次的位置」，不会出问题。
-        let shared = URL(fileURLWithPath: "/private/var/mobile/Containers/Shared/AppGroup/")
-        if FileManager.default.fileExists(atPath: shared.path) { return shared }
-        return nil
+        let docs = container.appendingPathComponent("Documents", isDirectory: true)
+        if FileManager.default.fileExists(atPath: docs.path) { return docs }
+        return container
     }
 
     func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
@@ -974,10 +967,18 @@ struct CloudFolderPicker: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+        let onPick: (URL?) -> Void
+        private var finished = false
+        init(onPick: @escaping (URL?) -> Void) { self.onPick = onPick }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let u = urls.first { onPick(u) }
+            guard !finished else { return }
+            finished = true
+            onPick(urls.first)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            guard !finished else { return }
+            finished = true
+            onPick(nil)
         }
     }
 }
