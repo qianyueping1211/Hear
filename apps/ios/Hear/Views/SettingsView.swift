@@ -24,10 +24,8 @@ struct SettingsView: View {
     @State private var askCloudAuth = false
     /// 模型管理里的页签：0 = 本地模型，1 = 云端模型
     @State private var modelTab = 0
-    /// 正在配置哪一项：服务（默认地址）或某个模型
+    /// 正在配置哪一个云端模型（各模型独立配置地址）
     @State private var cloudEdit: CloudEdit?
-    /// 配置直连阿里云 Qwen3-ASR 地址与 API Key
-    @State private var showQwenASREdit = false
     /// 本地网络权限没开：弹提示告诉用户去哪儿开
     @State private var showLocalNetworkHelp = false
 
@@ -37,11 +35,13 @@ struct SettingsView: View {
     /// 只能自己去 设置 → 隐私与安全性 → 本地网络 里开。
     /// 大部分人不知道这个开关在哪儿，所以这里主动查一下、弹个提示。
     private func checkLocalNetwork() {
-        let usesCloud = session.asrEngine == "cloud"
+        let usesSelfHosted = session.usingCloudASR
             || session.translationEngine == "cloud"
             || (session.voiceClone && session.voiceCloneCloud && session.cloudCloneModel != "edge_tts")
-        guard usesCloud else { return }
-        let addr = session.cloudAddress
+        guard usesSelfHosted else { return }
+        let addr = [CloudModel.asr, .mt, .clone]
+            .map { session.cloudOwnAddress($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
         guard !addr.isEmpty else { return }
         Task {
             let d = await CloudClient.diagnose(address: addr)
@@ -146,23 +146,6 @@ struct SettingsView: View {
                 // MARK: 引擎管理（语音识别 / 文本翻译 / 声音克隆）
                 Section {
                     asrEngineRow
-                    if session.asrEngine == "qwen_asr" {
-                        Button {
-                            showQwenASREdit = true
-                        } label: {
-                            HStack {
-                                Label("Qwen3-ASR 地址与 Key", systemImage: "key.horizontal")
-                                Spacer()
-                                Text(session.isQwenASRConfigured ? "已配置" : "未配置")
-                                    .font(.footnote)
-                                    .foregroundStyle(session.isQwenASRConfigured ? .green : .orange)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
                     translationEngineRow
                     voiceCloneEngineRow
                 } header: {
@@ -188,17 +171,14 @@ struct SettingsView: View {
                         // 本地声音克隆（ZipVoice）代码保留，界面暂隐藏
                         // 选哪个 .gguf、清缓存，都放到各自的"配置"窗口里
                     } else {
-                        // 通用服务地址（三个模型共用的地址）
-                        cloudRow(title: "通用服务地址", icon: "server.rack",
-                                 status: session.cloudServiceStatusText,
-                                 configured: !session.cloudAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                            cloudEdit = .service
-                        }
-                        // 三个模型各自的接口
+                        // 各云端模型独立配置（不再使用统一通用地址）
                         ForEach(CloudModel.allCases) { m in
-                            cloudRow(title: m.title, icon: m.icon,
+                            let rowTitle = (m == .asr && session.cloudASRProvider == "qwen_realtime")
+                                ? "语音识别（阿里云 Qwen3-ASR）"
+                                : m.title
+                            cloudRow(title: rowTitle, icon: m.icon,
                                      status: session.cloudStatusText(m),
-                                     configured: !session.cloudEffectiveAddress(m).isEmpty) {
+                                     configured: isCloudModelConfigured(m)) {
                                 cloudEdit = .model(m)
                             }
                         }
@@ -401,19 +381,9 @@ struct SettingsView: View {
             .sheet(item: $cloudEdit) { e in
                 CloudEditSheet(target: e)
                     .environmentObject(session)
-                    .presentationDetents([.medium])
+                    .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
-            // 直连阿里云 Qwen3-ASR 实时语音配置
-            .background(
-                Color.clear
-                    .sheet(isPresented: $showQwenASREdit) {
-                        QwenASREditSheet()
-                            .environmentObject(session)
-                            .presentationDetents([.medium, .large])
-                            .presentationDragIndicator(.visible)
-                    }
-            )
             // 本地模型的配置窗口（下载 / 本地导入）
             .sheet(item: $localEdit, onDismiss: { applyLocalEditAction() }) { e in
                 LocalModelSheet(kind: e.kind, title: e.title,
@@ -505,8 +475,7 @@ struct SettingsView: View {
                 Text("本机：苹果自带").tag("apple")
             }
             Text("本机最快：SenseVoice").tag("sensevoice")
-            Text("直连：Qwen3-ASR（阿里云实时）").tag("qwen_asr")
-            Text("云端：SenseVoice + Whisper").tag("cloud")
+            Text("云端模型").tag("cloud")
         }
     }
 
@@ -549,8 +518,6 @@ struct SettingsView: View {
 
         if engine == "sensevoice", !session.isInstalled(.senseVoice) {
             openLocalModelConfiguration(.senseVoice)
-        } else if engine == "qwen_asr", !session.isQwenASRConfigured {
-            showQwenASREdit = true
         } else if engine == "cloud", !isCloudModelConfigured(.asr) {
             openCloudModelConfiguration(.asr)
         }
@@ -583,7 +550,10 @@ struct SettingsView: View {
     }
 
     private func isCloudModelConfigured(_ model: CloudModel) -> Bool {
-        !session.cloudEffectiveAddress(model)
+        if model == .asr && session.cloudASRProvider == "qwen_realtime" {
+            return session.isQwenASRConfigured
+        }
+        return !session.cloudOwnAddress(model)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
     }
@@ -884,43 +854,51 @@ private func cloudASRSchemeLabel(_ scheme: String, model: String) -> String {
     }
 }
 
-/// 云端模型里要配置的那一项：服务（默认地址）或某个模型
+/// 云端模型里要配置的那一项（各模型独立配置，不再使用统一地址）
 enum CloudEdit: Identifiable, Hashable {
-    case service
     case model(CloudModel)
 
     var id: String {
         switch self {
-        case .service: return "service"
         case .model(let m): return m.rawValue
         }
     }
 
-    var title: String {
+    var model: CloudModel {
         switch self {
-        case .service: return "通用服务地址"
-        case .model(let m): return m.title
+        case .model(let m): return m
         }
     }
+
+    var title: String { model.title }
 }
 
-/// 配置窗口：填地址、测一下通不通
+/// 配置窗口：各云端模型独立填地址（语音识别支持选择自建服务或阿里云百炼 Qwen3-ASR 等云端模型）
 struct CloudEditSheet: View {
     @EnvironmentObject var session: LiveSession
     @Environment(\.dismiss) private var dismiss
     let target: CloudEdit
 
-    /// 自己填的地址
+    /// 自建服务独立地址
     @State private var address: String = ""
-    /// 单个模型：是不是用通用服务地址（"默认"）
-    @State private var useDefault = true
-    /// 语音识别的方案
+    /// 云端语音识别提供方："self_hosted" | "qwen_realtime"
+    @State private var asrProvider: String = "self_hosted"
+    /// 语音识别的自建服务方案
     @State private var asrScheme = "sensevoice+whisper"
+    /// 阿里云 Qwen3-ASR 地址与 API Key
+    @State private var qwenEndpoint: String = ""
+    @State private var qwenApiKey: String = ""
+
     @State private var status: String? = nil
+    @State private var statusOK: Bool? = nil
     @State private var busy = false
     @State private var verificationTask: Task<Void, Never>?
     /// 本地网络权限没开：弹提示告诉用户去哪儿开
     @State private var showLocalNetworkHelp = false
+
+    private var isQwenASR: Bool {
+        target.model == .asr && asrProvider == "qwen_realtime"
+    }
 
     /// 访问口令（电脑上开了"要求口令"才填）
     private var accessTokenBinding: Binding<String> {
@@ -930,43 +908,65 @@ struct CloudEditSheet: View {
         )
     }
 
-    /// 配的是某个模型（才有"默认 / 自定义"）
-    private var isModel: Bool {
-        if case .model = target { return true }
-        return false
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    if isModel {
-                        // 第一行"默认"：选了是，下面"自定义"就不能填了
-                        Toggle("默认", isOn: $useDefault)
-                        HStack {
-                            Text("自定义")
-                            Spacer(minLength: 8)
-                            // 选了"默认"时，这一行显示通用服务地址（也就是实际会用的那个）；
-                            // 不选"默认"时显示自己填的地址。
-                            // 不再有单独的"实际地址"一行了。
-                            TextField("https://192.168.1.10:8000", text: addressBinding)
-                                .multilineTextAlignment(.trailing)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                // 选了"默认"就不能改这一行，要单独填地址先把它关掉
-                                .disabled(useDefault)
+                if target.model == .asr {
+                    Section {
+                        Picker("模型提供方", selection: $asrProvider) {
+                            Text("自建服务（SenseVoice + Whisper）").tag("self_hosted")
+                            Text("阿里云百炼（Qwen3-ASR 实时）").tag("qwen_realtime")
                         }
-                        // 语音识别：在"自定义"下面选识别方案
-                        // 选项完全照着电脑上服务报上来的清单来：
-                        // 电脑上没装的方案一个都不给（比如没装 SenseVoice 就只有 Whisper）
-                        if case .model(let m) = target, m == .asr {
+                    } header: {
+                        Text("云端语音识别模型")
+                    }
+                }
+
+                if isQwenASR {
+                    Section {
+                        TextField(
+                            "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+                            text: $qwenEndpoint,
+                            axis: .vertical
+                        )
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .lineLimit(2...4)
+
+                        SecureField("API Key（sk-...）", text: $qwenApiKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("阿里云 Qwen3-ASR 实时接口")
+                    } footer: {
+                        Text("已默认预填百炼实时语音地址，填入你的 API Key 即可使用；也可替换成 Workspace 专属地址。")
+                    }
+
+                    Section {
+                        Button("填入北京标准地址（默认）") {
+                            qwenEndpoint = QwenRealtimeASRClient.standardDashScopeEndpoint
+                        }
+                        Button("填入新加坡国际地址（海外低延迟）") {
+                            qwenEndpoint = "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
+                        }
+                    }
+                } else {
+                    Section {
+                        TextField("https://192.168.1.10:8000", text: $address)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        SecureField("访问口令（可选）", text: accessTokenBinding)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        if target.model == .asr {
                             Picker("识别方案", selection: $asrScheme) {
                                 ForEach(availableSchemes, id: \.self) { scheme in
                                     Text(schemeLabel(scheme)).tag(scheme)
                                 }
                             }
-                            // 电脑上跑的是什么，一眼能看到；旁边可以随时刷新
                             HStack {
                                 Text(cloudModelInfo)
                                     .font(.caption).foregroundStyle(.secondary)
@@ -984,64 +984,48 @@ struct CloudEditSheet: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        // 自己填的地址不通时，通用服务地址（8000）能顶上：
-                        // 给个一键切回去，省得手动改地址
-                        if !useDefault, !sharedAddressText.isEmpty {
-                            Button("改用通用服务地址") {
-                                useDefault = true
-                                address = ""
-                            }
-                            .font(.footnote)
-                        }
-                    } else {
-                        TextField("https://192.168.1.10:8000", text: $address)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        SecureField("访问口令（可选）", text: accessTokenBinding)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                } header: {
-                    Text(target.title)
-                }
-
-                // 严格模式配对状态与解绑入口（换电脑或重装服务端时可随时切回兼容模式）
-                if case .service = target, session.cloudStrictMode {
-                    Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("已开启严格模式（只信任已配对的服务身份）", systemImage: "checkmark.shield")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.green)
-                            if !session.cloudRootFingerprint.isEmpty {
-                                Text("签发根指纹：\(session.cloudRootFingerprint)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        Button("解除配对并切回兼容模式", role: .destructive) {
-                            session.cloudStrictMode = false
-                            status = "已解除严格模式配对，切回兼容模式"
-                            Task { await session.refreshCloudStatus() }
-                        }
                     } header: {
-                        Text("服务身份校验")
-                    } footer: {
-                        Text("更换电脑、重装服务端或重新签发根证书后，请先解除配对再重新连接。")
+                        Text("\(target.title)独立地址")
+                    }
+
+                    if session.cloudStrictMode {
+                        Section {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("已开启严格模式（只信任已配对的服务身份）", systemImage: "checkmark.shield")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(.green)
+                                if !session.cloudRootFingerprint.isEmpty {
+                                    Text("签发根指纹：\(session.cloudRootFingerprint)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            Button("解除配对并切回兼容模式", role: .destructive) {
+                                session.cloudStrictMode = false
+                                status = "已解除严格模式配对，切回兼容模式"
+                                statusOK = nil
+                                Task { await session.refreshCloudStatus() }
+                            }
+                        } header: {
+                            Text("服务身份校验")
+                        }
                     }
                 }
 
                 // 测试连接放最后
                 Section {
                     HStack {
-                        Button("测试连接") { test() }
+                        Button(busy ? "正在测试连接…" : "测试连接") { test() }
                             .disabled(busy)
                         if busy { ProgressView().controlSize(.small) }
                         Spacer()
                     }
                     if let s = status {
-                        Text(s).font(.footnote).foregroundStyle(.secondary).lineLimit(4)
+                        Text(s)
+                            .font(.footnote)
+                            .foregroundStyle(statusOK == true ? .green : (statusOK == false ? .red : .secondary))
+                            .lineLimit(4)
                     }
                 }
             }
@@ -1050,7 +1034,10 @@ struct CloudEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        if !verifySpecialAddress(save: true) { save(); dismiss() }
+                        if isQwenASR || !verifySpecialAddress(save: true) {
+                            save()
+                            dismiss()
+                        }
                     }
                     .disabled(busy)
                 }
@@ -1059,52 +1046,37 @@ struct CloudEditSheet: View {
                 }
             }
             .onAppear {
-                switch target {
-                case .service:
-                    // 打开就显示整理过的地址（补上 https://、去掉结尾的 /）
-                    address = normalized(session.cloudAddress)
-                    useDefault = true
-                case .model(let m):
-                    let own = session.cloudOwnAddress(m)
-                    // 自己没填地址 = 用默认（通用服务地址）
-                    useDefault = own.isEmpty
-                    address = normalized(own)
-                    if m == .asr {
-                        asrScheme = session.cloudASRScheme
-                        // 当前选的方案电脑上不支持的话，换成能用的
-                        fixSchemeIfNeeded()
-                        // 顺手刷新一下：要知道电脑上到底跑的是哪个模型、有哪些方案
+                let m = target.model
+                address = normalized(session.cloudOwnAddress(m))
+                if m == .asr {
+                    asrProvider = session.cloudASRProvider
+                    asrScheme = session.cloudASRScheme
+                    let savedEp = session.qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                    qwenEndpoint = savedEp.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : savedEp
+                    qwenApiKey = session.qwenASRApiKey
+                    fixSchemeIfNeeded()
+                    if asrProvider == "self_hosted", !address.isEmpty {
                         Task { await session.refreshCloudStatus() }
                     }
                 }
             }
-            // 刷新完才知道电脑上有哪些方案：选中值要是不在里面就换掉
             .onChange(of: session.cloudASRSchemes) { _, _ in fixSchemeIfNeeded() }
             .onChange(of: session.cloudSenseVoiceState) { _, _ in fixSchemeIfNeeded() }
             .onDisappear { verificationTask?.cancel() }
-            .onChange(of: useDefault) { _, on in
-                // 从"默认"切到"自定义"：把通用服务地址填进去，用户直接改就行
-                guard !on, address.isEmpty else { return }
-                address = sharedAddressText
-            }
             .localNetworkHelp($showLocalNetworkHelp)
         }
     }
 
-    /// 电脑上能用的识别方案：照着服务报上来的清单来，一个都不多给
-    /// （服务没报的老版本才退回三种）
     private var availableSchemes: [String] {
         let s = session.cloudASRSchemes
         if !s.isEmpty { return s }
         return ["sensevoice", "whisper", "sensevoice+whisper"]
     }
 
-    /// 方案的名字：Whisper 那一项带上电脑上跑的型号
     private func schemeLabel(_ scheme: String) -> String {
         cloudASRSchemeLabel(scheme, model: session.cloudASRModelName)
     }
 
-    /// 电脑上现在跑着什么（一行小字）
     private var cloudModelInfo: String {
         var parts: [String] = []
         if !session.cloudASRModelName.isEmpty { parts.append("Whisper（\(session.cloudASRModelName)）") }
@@ -1113,7 +1085,6 @@ struct CloudEditSheet: View {
         return "电脑上的模型：" + parts.joined(separator: " + ")
     }
 
-    /// 当前选的识别方案电脑上不支持的话，换成一个支持的
     private func fixSchemeIfNeeded() {
         let list = session.cloudASRSchemes
         guard !list.isEmpty else { return }
@@ -1122,127 +1093,89 @@ struct CloudEditSheet: View {
         hearLog("云端识别：电脑上只支持 \(list.joined(separator: "、"))，改用 \(asrScheme)")
     }
 
-    /// 通用服务地址（8000 那个，三个模型都能用它）
-    /// 显示时统一补上 https://（老版本存的可能没写协议）
-    private var sharedAddressText: String {
-        normalized(session.cloudAddress)
-    }
-
-    /// 真正会拿去连的地址：补上 https://、去掉结尾的 "/"
-    /// （用户只填 "192.168.1.10:8000" 也能用）
     private func normalized(_ s: String) -> String {
         CloudClient.cleanURL(s)
     }
 
-    /// 「自定义」那一行显示的地址：
-    /// 选了"默认"就显示通用服务地址，没选就显示自己填的（都带 https://）
-    private var addressBinding: Binding<String> {
-        Binding(
-            get: { useDefault ? sharedAddressText : address },
-            set: { address = $0 }
-        )
-    }
-
-    /// 这个模型实际会用的地址（补上 https:// 之后的）
-    private var effectiveAddressText: String {
-        switch target {
-        case .service:
-            return normalized(sharedAddressText)
-        case .model:
-            return normalized(useDefault ? sharedAddressText : address)
-        }
-    }
-
     private func save() {
-        // 存之前先补上 https://（用户只填 IP:端口 也能存）
+        let m = target.model
+        if m == .asr {
+            session.cloudASRProvider = asrProvider
+            if asrProvider == "qwen_realtime" {
+                let ep = qwenEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                session.qwenASREndpoint = ep.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : ep
+                session.qwenASRApiKey = qwenApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                return
+            }
+            session.cloudASRScheme = asrScheme
+        }
         let v = normalized(address)
         address = v
-        switch target {
-        case .service:
-            session.cloudAddress = v
-        case .model(let m):
-            // 选了"默认"就把自己填的清掉，用通用服务地址；
-            // 没选就存自己填的（这样填 8081 / 8082 就能单独用那个模型服务）
-            session.setCloudOwnAddress(m, useDefault ? "" : v)
-            if m == .asr { session.cloudASRScheme = asrScheme }
-        }
+        session.setCloudOwnAddress(m, v)
         Task { await session.refreshCloudStatus() }
     }
 
-    /// 测一下这个地址通不通
     private func test() {
+        if isQwenASR {
+            let ep = qwenEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = qwenApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ep.isEmpty, !key.isEmpty else {
+                status = "请先填写地址与 API Key"
+                statusOK = false
+                return
+            }
+            busy = true
+            status = nil
+            statusOK = nil
+            Task {
+                do {
+                    let msg = try await QwenRealtimeASRClient.testConnection(endpoint: ep, apiKey: key)
+                    busy = false
+                    status = "✅ \(msg)"
+                    statusOK = true
+                } catch {
+                    busy = false
+                    status = "❌ \(error.localizedDescription)"
+                    statusOK = false
+                }
+            }
+            return
+        }
+
         if verifySpecialAddress(save: false) { return }
         busy = true
         status = nil
-        // 用户只填了 IP:端口 的话，这里自动补上 https://，
-        // 并且把补好之后的地址回显出来
+        statusOK = nil
         let own = normalized(address)
         if own != address.trimmingCharacters(in: .whitespacesAndNewlines) {
             address = own
         }
-        let shared = sharedAddressText
-        // 要试的地址：
-        //   服务地址 = 就这一个
-        //   模型地址 = 先试它实际会用的那个；不通的话再试通用服务地址
-        //            （通用服务 8000 会把请求转发给真正干活的模型服务，
-        //              所以单独填的 8081 / 8082 不通时，它照样能用）
-        var targets: [String] = []
-        switch target {
-        case .service:
-            if !own.isEmpty { targets.append(own) }
-        case .model:
-            let primary = useDefault ? shared : own
-            if !primary.isEmpty { targets.append(primary) }
-            if !shared.isEmpty && !targets.contains(shared) { targets.append(shared) }
-        }
+        let model = target.model
         Task {
-            if targets.isEmpty {
+            if own.isEmpty {
                 busy = false
                 status = "还没填地址"
+                statusOK = false
                 return
             }
-            var text = ""
-            var okAddr = ""
-            var info: CloudClient.ProbeResult?
-            var denied = false
-            for a in targets {
-                let d = await CloudClient.diagnose(address: a, testingEnteredAddress: true)
-                let t = d.text
-                if CloudClient.looksConnected(t) {
-                    okAddr = a
-                    info = d.service
-                    text = t
-                    break
+            let d = await CloudClient.diagnose(address: own, testingEnteredAddress: true)
+            var text = d.text
+            let ok = CloudClient.looksConnected(text)
+            if let info = d.service {
+                let readiness: CloudModelReadiness
+                if info.kind == .aggregator {
+                    readiness = CloudModelReadiness(reported: info.health[model.rawValue],
+                                                    ready: info.health["\(model.rawValue)_ready"])
+                } else {
+                    readiness = model == .asr ? .unknown
+                        : CloudModelReadiness(reported: info.health["status"], ready: nil)
                 }
-                // 系统把本地网络访问拦下来了：要单独提示，别的错法不一样
-                if d.localNetworkDenied { denied = true }
-                if text.isEmpty { text = t }
-            }
-            if let info {
-                func modelStatus(_ model: CloudModel) -> String {
-                    let readiness: CloudModelReadiness
-                    if info.kind == .aggregator {
-                        readiness = CloudModelReadiness(reported: info.health[model.rawValue],
-                                                        ready: info.health["\(model.rawValue)_ready"])
-                    } else {
-                        readiness = model == .asr ? .unknown
-                            : CloudModelReadiness(reported: info.health["status"], ready: nil)
-                    }
-                    return "\(model.title) \(readiness.rawValue)"
-                }
-                switch target {
-                case .service where info.kind == .aggregator:
-                    text += "\n" + CloudModel.allCases.map(modelStatus).joined(separator: " · ")
-                case .model(let model):
-                    text += "\n" + modelStatus(model)
-                    if okAddr != effectiveAddressText { text += "（通用服务地址）" }
-                default: break
-                }
+                text += "\n\(model.title) \(readiness.rawValue)"
             }
             busy = false
             status = text
-            // 本地网络权限没开：弹提示告诉用户去哪儿开（系统只问一次）
-            if denied { showLocalNetworkHelp = true }
+            statusOK = ok
+            if d.localNetworkDenied { showLocalNetworkHelp = true }
         }
     }
 
@@ -1250,17 +1183,20 @@ struct CloudEditSheet: View {
         guard address.contains("#") else { return false }
         let pairing: CloudPairingAddress
         do {
-            guard case .service = target, let parsed = try CloudPairingAddress.parse(address) else {
+            guard let parsed = try CloudPairingAddress.parse(address) else {
                 throw CloudPairingAddress.InvalidAddress()
             }
             pairing = parsed
         } catch {
             status = error.localizedDescription
+            statusOK = false
             return true
         }
         guard !busy else { return true }
         busy = true
         status = nil
+        statusOK = nil
+        let model = target.model
         verificationTask = Task {
             defer { busy = false }
             do {
@@ -1268,15 +1204,20 @@ struct CloudEditSheet: View {
                 try Task.checkCancellation()
                 if save {
                     session.connectVerifiedCloudAddress(pairing.address, root: root)
+                    session.setCloudOwnAddress(model, pairing.address)
                     Task { await session.refreshCloudStatus() }
                     dismiss()
                 } else {
                     status = "连接正常，已核验服务身份"
+                    statusOK = true
                 }
             } catch is CancellationError {
                 return
             } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
+                if !Task.isCancelled {
+                    status = error.localizedDescription
+                    statusOK = false
+                }
             }
         }
         return true
@@ -1302,111 +1243,6 @@ enum LocalEdit: Identifiable, Hashable {
     var title: String {
         switch self {
         case .model(_, let t): return t
-        }
-    }
-}
-
-/// 直连阿里云 Qwen3-ASR（qwen3-asr-flash-realtime）配置页
-private struct QwenASREditSheet: View {
-    @EnvironmentObject var session: LiveSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var endpoint = ""
-    @State private var apiKey = ""
-    @State private var testing = false
-    @State private var testOK: Bool?
-    @State private var testMessage = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(
-                        "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
-                        text: $endpoint,
-                        axis: .vertical
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .lineLimit(2...4)
-
-                    SecureField("API Key（sk-...）", text: $apiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("阿里云 Qwen3-ASR 实时语音")
-                } footer: {
-                    Text("支持百炼专属 Workspace MaaS 地址（如 wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime）或标准 DashScope 地址。")
-                }
-
-                Section {
-                    Button("填入北京标准地址（默认）") {
-                        endpoint = QwenRealtimeASRClient.standardDashScopeEndpoint
-                    }
-                    Button("填入新加坡国际地址（海外低延迟）") {
-                        endpoint = "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
-                    }
-                    Button {
-                        runTest()
-                    } label: {
-                        HStack {
-                            Text(testing ? "正在测试连接…" : "测试连接")
-                            Spacer()
-                            if testing { ProgressView() }
-                        }
-                    }
-                    .disabled(testing || endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if !testMessage.isEmpty {
-                        Text(testMessage)
-                            .font(.footnote)
-                            .foregroundStyle(testOK == true ? .green : .red)
-                    }
-                }
-            }
-            .navigationTitle("配置 Qwen3-ASR")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        session.qwenASREndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-                        session.qwenASRApiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                let saved = session.qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-                endpoint = saved.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : saved
-                apiKey = session.qwenASRApiKey
-            }
-        }
-    }
-
-    private func runTest() {
-        testing = true
-        testOK = nil
-        testMessage = ""
-        let ep = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            do {
-                let msg = try await QwenRealtimeASRClient.testConnection(endpoint: ep, apiKey: key)
-                await MainActor.run {
-                    testing = false
-                    testOK = true
-                    testMessage = "✅ \(msg)"
-                }
-            } catch {
-                await MainActor.run {
-                    testing = false
-                    testOK = false
-                    testMessage = "❌ \(error.localizedDescription)"
-                }
-            }
         }
     }
 }

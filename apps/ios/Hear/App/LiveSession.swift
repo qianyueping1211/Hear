@@ -258,10 +258,20 @@ final class LiveSession: ObservableObject {
             clearCloneTasks()
         }
     }
-    /// 语音识别走云端（自建模型服务端）
-    var usingCloudASR: Bool { asrEngine == "cloud" }
-    /// 语音识别直连阿里云 Qwen3-ASR 实时接口
-    var usingQwenASR: Bool { asrEngine == "qwen_asr" }
+    /// 语音识别走自建云端服务
+    var usingCloudASR: Bool { asrEngine == "cloud" && cloudASRProvider != "qwen_realtime" }
+    /// 语音识别走阿里云百炼 Qwen3-ASR 实时接口
+    var usingQwenASR: Bool { asrEngine == "cloud" && cloudASRProvider == "qwen_realtime" }
+    /// 云端语音识别提供方："self_hosted"（自建服务）| "qwen_realtime"（阿里云百炼 Qwen3-ASR）
+    @Published var cloudASRProvider: String {
+        didSet {
+            save("cloudASRProvider", cloudASRProvider)
+            guard cloudASRProvider != oldValue else { return }
+            hearLog("云端语音识别提供方改为：\(cloudASRProvider)")
+            enforceLanguages()
+            if isRunning || microphoneStartToken != nil { stop(readAfter: false) }
+        }
+    }
     /// 直连阿里云 Qwen3-ASR 的 WebSocket 地址（支持百炼 / Workspace MaaS）
     @Published var qwenASREndpoint: String {
         didSet { save("qwenASREndpoint", qwenASREndpoint) }
@@ -313,9 +323,9 @@ final class LiveSession: ObservableObject {
         return 0
     }
 
-    /// 在线模型那边是不是已经有东西了（填过服务地址）
+    /// 在线模型那边是不是已经有东西了（任意云端模型已单独配置）
     var hasOnlineModel: Bool {
-        if !cloudAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if cloudASRProvider == "qwen_realtime" && isQwenASRConfigured { return true }
         for m in CloudModel.allCases {
             let a = cloudEffectiveAddress(m).trimmingCharacters(in: .whitespacesAndNewlines)
             if !a.isEmpty { return true }
@@ -739,9 +749,22 @@ final class LiveSession: ObservableObject {
         }
         let savedCloudCloneModel = d.string(forKey: "cloudCloneModel") ?? "edge_tts"
         cloudCloneModel = (savedCloudCloneModel == "qwen3") ? "qwen3" : "edge_tts"
-        // init 里属性还没初始化完，只能用局部变量，不能直接读 self.cloudAddress
-        let cloudAddr = d.string(forKey: "cloudAddress") ?? ""
-        cloudAddress = cloudAddr
+        // 迁移旧版“通用服务地址”到各模型独立地址（不再使用统一地址）
+        let legacyShared = (d.string(forKey: "cloudAddress") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var cloudOwn = d.object(forKey: "cloudModelAddress") as? [String: String] ?? [:]
+        if !legacyShared.isEmpty {
+            var migrated = false
+            for m in CloudModel.allCases {
+                let cur = (cloudOwn[m.rawValue] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if cur.isEmpty {
+                    cloudOwn[m.rawValue] = legacyShared
+                    migrated = true
+                }
+            }
+            if migrated { d.set(cloudOwn, forKey: "cloudModelAddress") }
+            d.set("", forKey: "cloudAddress")
+        }
+        cloudAddress = ""
         let initialASRScheme = d.string(forKey: "cloudASRScheme") ?? "sensevoice+whisper"
         cloudASRScheme = initialASRScheme
         // 先放到局部变量里：init 还没结束，读 self 的属性编译不过
@@ -751,15 +774,14 @@ final class LiveSession: ObservableObject {
         let savedQwenEndpoint = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         qwenASREndpoint = savedQwenEndpoint.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : savedQwenEndpoint
         qwenASRApiKey = d.string(forKey: "qwenASRApiKey") ?? ""
-        let cloudOwn = d.object(forKey: "cloudModelAddress") as? [String: String] ?? [:]
         cloudModelAddress = cloudOwn
         let cloudClient = cloud
         Task {
             await cloudClient.setAddresses(
-                asr: Self.effectiveAddress(fallback: cloudAddr, own: cloudOwn[CloudModel.asr.rawValue] ?? ""),
-                mt: Self.effectiveAddress(fallback: cloudAddr, own: cloudOwn[CloudModel.mt.rawValue] ?? ""),
-                clone: Self.effectiveAddress(fallback: cloudAddr, own: cloudOwn[CloudModel.clone.rawValue] ?? ""))
-            await cloudClient.setSharedAddress(cloudAddr)
+                asr: cloudOwn[CloudModel.asr.rawValue] ?? "",
+                mt: cloudOwn[CloudModel.mt.rawValue] ?? "",
+                clone: cloudOwn[CloudModel.clone.rawValue] ?? "")
+            await cloudClient.setSharedAddress("")
             await cloudClient.setASRScheme(initialASRScheme)
         }
         // 引擎默认都用苹果自带（不用下载模型，打开就能用）
@@ -776,14 +798,23 @@ final class LiveSession: ObservableObject {
             translationEngine = canApple ? "apple" : "local"
         }
 
-        // 识别引擎：老用户沿用原来的选择，新用户默认苹果自带
+        // 识别引擎：老用户沿用原来的选择，新用户默认苹果自带；兼容迁移 v0.4.170 的 qwen_asr
         let savedASR = d.string(forKey: "asrEngine") ?? ""
-        if !savedASR.isEmpty {
-            let normalized = Self.normalizedASREngine(savedASR)
-            asrEngine = normalized
-            if savedASR != normalized { d.set(normalized, forKey: "asrEngine") }
+        let savedProvider = d.string(forKey: "cloudASRProvider") ?? ""
+        if savedASR == "qwen_asr" {
+            asrEngine = "cloud"
+            cloudASRProvider = "qwen_realtime"
+            d.set("cloud", forKey: "asrEngine")
+            d.set("qwen_realtime", forKey: "cloudASRProvider")
         } else {
-            asrEngine = canApple ? "apple" : "sensevoice"
+            cloudASRProvider = (savedProvider == "qwen_realtime") ? "qwen_realtime" : "self_hosted"
+            if !savedASR.isEmpty {
+                let normalized = Self.normalizedASREngine(savedASR)
+                asrEngine = normalized
+                if savedASR != normalized { d.set(normalized, forKey: "asrEngine") }
+            } else {
+                asrEngine = canApple ? "apple" : "sensevoice"
+            }
         }
         // 严格模式（只连配对过的电脑）：
         // 这里只赋值（属性带观察者，init 里赋值不会触发观察者）；
@@ -2201,6 +2232,11 @@ final class LiveSession: ObservableObject {
         talkLang = nil
         startToken = UUID()          // 正在等待的"开始收音"全部作废
         capture.stop()
+        qwenStreamSegID = -1
+        qwenSentCount = 0
+        qwenStreamTask?.cancel()
+        qwenStreamTask = nil
+        Task { await qwenStream.close() }
         fullRecorder.flush()
         if CloudSync.shared.activeRecordingID == conversationID {
             CloudSync.shared.activeRecordingID = nil
@@ -2548,6 +2584,11 @@ final class LiveSession: ObservableObject {
         var loggedTranslation = false
     }
 
+    private let qwenStream = QwenRealtimeStream()
+    private var qwenStreamSegID: Int = -1
+    private var qwenSentCount: Int = 0
+    private var qwenStreamTask: Task<Void, Never>?
+
     private var previewTiming: PreviewTiming?
 
     private func handle(_ e: Segmenter.Event) {
@@ -2573,10 +2614,50 @@ final class LiveSession: ObservableObject {
             partial = "…"; partialTranslation = ""; partialTranslationTarget = nil; partialSource = forcedLang
             live?.markSegmentStart(id, frame: startFrame)
             for eng in appleEngines { eng.markSegmentStart(id, frame: startFrame) }
+            if usingQwenASR {
+                qwenStreamSegID = id
+                qwenSentCount = 0
+                let ep = qwenASREndpoint
+                let key = qwenASRApiKey
+                let forced = forcedLang
+                let meetingMode = !talkMode
+                let a = langA, b = langB
+                let fallback = forced?.id ?? (meetingMode ? "zh" : ((lastLangID == b.id) ? b.id : a.id))
+                let cands = forced.map { [$0.id] } ?? (meetingMode ? supportedLanguages.map(\.id) : [a.id, b.id])
+                let hw = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prevTask = qwenStreamTask
+                qwenStreamTask = Task { [weak self] in
+                    await prevTask?.value
+                    guard let self else { return }
+                    await self.qwenStream.beginSegment(
+                        segmentID: id,
+                        endpoint: ep,
+                        apiKey: key,
+                        candidates: cands,
+                        fallback: fallback,
+                        hotwords: hw.isEmpty ? nil : hw
+                    ) { [weak self] segID, lang, text in
+                        Task { @MainActor in
+                            self?.publishQwenPartial(id: segID, lang: lang, text: text)
+                        }
+                    }
+                }
+            }
             hearLog("断句：检测到说话（第 \(id) 句）")
         case .partial(let id, let samples):
             // 系统听写在工作时由它出原文；否则用当前引擎识别最新的声音
             guard !liveActive, appleEngines.isEmpty else { return }
+            if usingQwenASR {
+                guard id == qwenStreamSegID, samples.count > qwenSentCount else { return }
+                let delta = Array(samples[qwenSentCount..<samples.count])
+                qwenSentCount = samples.count
+                let prevTask = qwenStreamTask
+                qwenStreamTask = Task { [weak self] in
+                    await prevTask?.value
+                    await self?.qwenStream.appendDelta(delta, segmentID: id)
+                }
+                return
+            }
             previews.recognition.submit((id, samples)) { [weak self] generation in
                 await self?.previewLoop(generation)
             }
@@ -2766,6 +2847,27 @@ final class LiveSession: ObservableObject {
             partial = (clipped ? "…" : "") + merged
             requestPreviewTranslation(id: id, text: partial, src: src, tgt: tgt)
         }
+    }
+
+    /// 阿里云 Qwen3-ASR 流式实时回调：边说边展示原文与实时译文
+    private func publishQwenPartial(id: Int, lang: String, text: String) {
+        guard isRunning, id == currentSeg, id > finishedSeg, partialSeg == id,
+              SpeechTextFilter.isMeaningful(text),
+              !(outputMode == .speaker && isLikelySpokenEcho(text)) else { return }
+        let a = langA, b = langB
+        let forced = forcedLang
+        let meetingMode = !talkMode
+        let fallback = forced?.id ?? (meetingMode ? "zh" : ((lastLangID == b.id) ? b.id : a.id))
+        let cands = forced.map { [$0.id] } ?? (meetingMode ? supportedLanguages.map(\.id) : [a.id, b.id])
+        guard let language = forced?.id ?? SpeechTextFilter.resolveLanguage(text, detected: lang,
+                                                                             candidates: cands, fallback: fallback)
+        else { return }
+        let src = meetingMode ? Language.find(language) : (language == b.id ? b : a)
+        let tgt = meetingMode ? meetingTargetLang : (src == a ? b : a)
+        partialSource = src
+        previews.textBySegment[id] = text
+        partial = text
+        requestPreviewTranslation(id: id, text: text, src: src, tgt: tgt)
     }
 
     /// 系统听写给出的最新文字
@@ -3620,8 +3722,22 @@ final class LiveSession: ObservableObject {
             let use = recognition.beginFinal()
             defer { recognition.endFinal(use) }
             let engine = sentenceRecognizer
-            let result = try await engine.recognize(samples, candidates: cands, fallback: fallback,
-                                                     confirmedSpeech: job.confirmedSpeech)
+            let result: (lang: String, text: String, correctionAddress: String?, speakerAddress: String?, observedLanguage: String?)
+            if usingQwenASR, job.segID == qwenStreamSegID {
+                let sent = qwenSentCount
+                let tail = samples.count > sent ? Array(samples[sent..<samples.count]) : []
+                qwenSentCount = samples.count
+                await qwenStreamTask?.value
+                if let streamed = try? await qwenStream.commit(segmentID: job.segID, tailSamples: tail) {
+                    result = (streamed.lang, streamed.text, nil, nil, streamed.lang)
+                } else {
+                    result = try await engine.recognize(samples, candidates: cands, fallback: fallback,
+                                                        confirmedSpeech: job.confirmedSpeech)
+                }
+            } else {
+                result = try await engine.recognize(samples, candidates: cands, fallback: fallback,
+                                                    confirmedSpeech: job.confirmedSpeech)
+            }
             detected = result.lang
             observedLanguage = result.observedLanguage
             text = result.text
@@ -4289,6 +4405,9 @@ final class LiveSession: ObservableObject {
         if cm != cloudModelAddress { cloudModelAddress = cm }
         let cas = d.string(forKey: "cloudASRScheme") ?? "sensevoice+whisper"
         if cas != cloudASRScheme { cloudASRScheme = cas }
+        let cap = d.string(forKey: "cloudASRProvider") ?? "self_hosted"
+        let normCap = (cap == "qwen_realtime") ? "qwen_realtime" : "self_hosted"
+        if normCap != cloudASRProvider { cloudASRProvider = normCap }
         let qep = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !qep.isEmpty, qep != qwenASREndpoint { qwenASREndpoint = qep }
         let qak = d.string(forKey: "qwenASRApiKey") ?? ""
@@ -4420,15 +4539,18 @@ final class LiveSession: ObservableObject {
         cloudModelAddress = d
     }
 
-    /// 这个模型实际用的地址
+    /// 这个模型实际用的地址（各云端模型独立配置，不再回落统一地址）
     func cloudEffectiveAddress(_ model: CloudModel) -> String {
-        Self.effectiveAddress(fallback: cloudAddress, own: cloudOwnAddress(model))
+        cloudOwnAddress(model)
     }
 
     /// 界面上显示的状态：未填写 / 正常 / 异常
-    /// （用不用云端由"引擎管理"决定，这里只看地址通不通）
+    /// （用不用云端由"引擎管理"决定，这里只看地址/配置状态）
     func cloudStatusText(_ model: CloudModel) -> String {
-        cloudStatus[model.rawValue] ?? Self.cloudStatusChecking
+        if model == .asr && cloudASRProvider == "qwen_realtime" {
+            return isQwenASRConfigured ? Self.cloudStatusOK : Self.cloudStatusUnset
+        }
+        return cloudStatus[model.rawValue] ?? Self.cloudStatusChecking
     }
 
     /// 共享服务地址（三个模型默认都用它）的状态

@@ -223,7 +223,17 @@ enum QwenRealtimeASRClient {
 
     // MARK: - Helpers
 
-    private static func makeSessionUpdateJSON(language: String?, hotwords: String?) -> String {
+    static func floatToPCM16(_ samples: [Float]) -> Data {
+        var data = Data(capacity: samples.count * 2)
+        for s in samples {
+            let clamped = max(-1.0, min(1.0, s))
+            var int16 = Int16(clamped * 32767.0).littleEndian
+            withUnsafeBytes(of: &int16) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    static func makeSessionUpdateJSON(language: String?, hotwords: String?) -> String {
         var transcription: [String: Any] = [:]
         if let language, !language.isEmpty {
             transcription["language"] = language
@@ -249,13 +259,13 @@ enum QwenRealtimeASRClient {
         return encodeJSON(payload)
     }
 
-    private static func encodeJSON(_ obj: [String: Any]) -> String {
+    static func encodeJSON(_ obj: [String: Any]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let str = String(data: data, encoding: .utf8) else { return "{}" }
         return str
     }
 
-    private static func parseJSON(_ msg: URLSessionWebSocketTask.Message) -> [String: Any]? {
+    static func parseJSON(_ msg: URLSessionWebSocketTask.Message) -> [String: Any]? {
         let data: Data
         switch msg {
         case .string(let s): data = Data(s.utf8)
@@ -265,7 +275,7 @@ enum QwenRealtimeASRClient {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    private static func extractErrorMessage(from json: [String: Any]) -> String {
+    static func extractErrorMessage(from json: [String: Any]) -> String {
         if let err = json["error"] as? [String: Any] {
             if let m = err["message"] as? String, !m.isEmpty { return m }
             if let c = err["code"] as? String, !c.isEmpty { return c }
@@ -274,17 +284,7 @@ enum QwenRealtimeASRClient {
         return "未知错误"
     }
 
-    private static func floatToPCM16(_ samples: [Float]) -> Data {
-        var data = Data(capacity: samples.count * 2)
-        for s in samples {
-            let clamped = max(-1.0, min(1.0, s))
-            var int16 = Int16(clamped * 32767.0).littleEndian
-            withUnsafeBytes(of: &int16) { data.append(contentsOf: $0) }
-        }
-        return data
-    }
-
-    private static func normalizeQwenLang(_ code: String) -> String {
+    static func normalizeQwenLang(_ code: String) -> String {
         let low = code.lowercased()
         if low.hasPrefix("zh") { return "zh" }
         if low.hasPrefix("ar") { return "ar" }
@@ -294,8 +294,8 @@ enum QwenRealtimeASRClient {
         return String(low.prefix(2))
     }
 
-    private static func resolveLanguage(serverLang: String?, text: String,
-                                        candidates: [String], fallback: String) -> String {
+    static func resolveLanguage(serverLang: String?, text: String,
+                                candidates: [String], fallback: String) -> String {
         if candidates.count == 1 { return candidates[0] }
         if let s = serverLang, !s.isEmpty {
             let norm = normalizeQwenLang(s)
@@ -349,5 +349,243 @@ enum QwenRealtimeASRClient {
             group.cancelAll()
             return first
         }
+    }
+}
+
+/// 持久流式 WebSocket 会话：说话过程中只增量发送新录到的 PCM 片段，
+/// 实时回调 `conversation.item.input_audio_transcription.text` 实现边说边出字，
+/// 句子结束时直接 `commit` 秒出终稿。
+actor QwenRealtimeStream {
+    private var urlSession: URLSession?
+    private var task: URLSessionWebSocketTask?
+    private var receiveTask: Task<Void, Never>?
+    private var activeSegmentID: Int = -1
+    private var activeConfigKey: String = ""
+    private var activeCandidates: [String] = []
+    private var activeFallback: String = "en"
+    private var latestPartial: String = ""
+    private var serverLang: String?
+    private var onPartialCallback: (@Sendable (Int, String, String) -> Void)?
+    private var commitWaiter: CheckedContinuation<(lang: String, text: String), Error>?
+    private var commitTimeoutTask: Task<Void, Never>?
+
+    func beginSegment(
+        segmentID: Int,
+        endpoint: String,
+        apiKey: String,
+        candidates: [String],
+        fallback: String,
+        hotwords: String?,
+        onPartial: @escaping @Sendable (Int, String, String) -> Void
+    ) async {
+        let forcedLang = (candidates.count == 1) ? QwenRealtimeASRClient.normalizeQwenLang(candidates[0]) : ""
+        let configKey = "\(endpoint)|\(apiKey)|\(forcedLang)|\(hotwords ?? "")"
+        activeSegmentID = segmentID
+        activeCandidates = candidates
+        activeFallback = fallback
+        latestPartial = ""
+        serverLang = nil
+        onPartialCallback = onPartial
+
+        if task == nil || activeConfigKey != configKey {
+            await closeInternal()
+            do {
+                try await openInternal(
+                    endpoint: endpoint,
+                    apiKey: apiKey,
+                    forcedLang: forcedLang.isEmpty ? nil : forcedLang,
+                    hotwords: hotwords,
+                    configKey: configKey
+                )
+            } catch {
+                hearLog("Qwen3-ASR 流式建连失败：\(error.localizedDescription)", .warning)
+            }
+        }
+    }
+
+    func appendDelta(_ delta: [Float], segmentID: Int) async {
+        guard segmentID == activeSegmentID, !delta.isEmpty, let ws = task else { return }
+        let pcm = QwenRealtimeASRClient.floatToPCM16(delta)
+        let chunkSize = 16_000
+        var offset = 0
+        while offset < pcm.count {
+            let end = min(offset + chunkSize, pcm.count)
+            let chunk = pcm.subdata(in: offset..<end)
+            let payload: [String: Any] = [
+                "event_id": "evt_\(UUID().uuidString.prefix(12))",
+                "type": "input_audio_buffer.append",
+                "audio": chunk.base64EncodedString(),
+            ]
+            do {
+                try await ws.send(.string(QwenRealtimeASRClient.encodeJSON(payload)))
+            } catch {
+                await closeInternal()
+                return
+            }
+            offset = end
+        }
+    }
+
+    func commit(segmentID: Int, tailSamples: [Float], timeout: Double = 8) async throws -> (lang: String, text: String)? {
+        guard segmentID == activeSegmentID, let ws = task else { return nil }
+        if !tailSamples.isEmpty {
+            await appendDelta(tailSamples, segmentID: segmentID)
+        }
+        guard task != nil else { return nil }
+        let commitPayload: [String: Any] = [
+            "event_id": "evt_\(UUID().uuidString.prefix(12))",
+            "type": "input_audio_buffer.commit",
+        ]
+        try await ws.send(.string(QwenRealtimeASRClient.encodeJSON(commitPayload)))
+
+        return try await withCheckedThrowingContinuation { cont in
+            self.commitWaiter = cont
+            self.commitTimeoutTask?.cancel()
+            self.commitTimeoutTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
+                await self?.timeoutCommit()
+            }
+        }
+    }
+
+    func close() async {
+        await closeInternal()
+    }
+
+    private func openInternal(
+        endpoint: String,
+        apiKey: String,
+        forcedLang: String?,
+        hotwords: String?,
+        configKey: String
+    ) async throws {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw QwenRealtimeASRClient.ASRError.notConfigured }
+        let url = try QwenRealtimeASRClient.normalizedURL(endpoint)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 3600
+        let session = URLSession(configuration: config)
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("realtime=v1", forHTTPHeaderField: "OpenAI-Beta")
+
+        let ws = session.webSocketTask(with: request)
+        ws.resume()
+        let sessionUpdate = QwenRealtimeASRClient.makeSessionUpdateJSON(language: forcedLang, hotwords: hotwords)
+        try await ws.send(.string(sessionUpdate))
+
+        self.urlSession = session
+        self.task = ws
+        self.activeConfigKey = configKey
+        self.receiveTask = Task { [weak self] in
+            await self?.runReceiveLoop(ws: ws)
+        }
+    }
+
+    private func runReceiveLoop(ws: URLSessionWebSocketTask) async {
+        while !Task.isCancelled {
+            do {
+                let msg = try await ws.receive()
+                handleMessage(msg)
+            } catch {
+                failWaiter(error)
+                if self.task === ws {
+                    await closeInternal()
+                }
+                return
+            }
+        }
+    }
+
+    private func handleMessage(_ msg: URLSessionWebSocketTask.Message) {
+        guard let json = QwenRealtimeASRClient.parseJSON(msg),
+              let type = json["type"] as? String else { return }
+        if let l = json["language"] as? String, !l.isEmpty {
+            serverLang = l
+        }
+        switch type {
+        case "conversation.item.input_audio_transcription.text":
+            let confirmed = (json["text"] as? String) ?? ""
+            let stash = (json["stash"] as? String) ?? ""
+            let combined = (confirmed + stash).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = combined.isEmpty ? ((json["transcript"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : combined
+            guard !text.isEmpty else { return }
+            latestPartial = text
+            let lang = QwenRealtimeASRClient.resolveLanguage(
+                serverLang: serverLang, text: text,
+                candidates: activeCandidates, fallback: activeFallback
+            )
+            onPartialCallback?(activeSegmentID, lang, text)
+
+        case "conversation.item.input_audio_transcription.completed", "transcript.completed":
+            let transcript = ((json["transcript"] as? String) ?? (json["text"] as? String) ?? latestPartial)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let lang = QwenRealtimeASRClient.resolveLanguage(
+                serverLang: serverLang, text: transcript,
+                candidates: activeCandidates, fallback: activeFallback
+            )
+            finishWaiter(.success((lang, transcript)))
+
+        case "conversation.item.input_audio_transcription.failed", "error":
+            let errMsg = QwenRealtimeASRClient.extractErrorMessage(from: json)
+            finishWaiter(.failure(QwenRealtimeASRClient.ASRError.serverError(errMsg)))
+
+        default:
+            break
+        }
+    }
+
+    private func timeoutCommit() {
+        if !latestPartial.isEmpty {
+            let lang = QwenRealtimeASRClient.resolveLanguage(
+                serverLang: serverLang, text: latestPartial,
+                candidates: activeCandidates, fallback: activeFallback
+            )
+            finishWaiter(.success((lang, latestPartial)))
+        } else {
+            finishWaiter(.failure(QwenRealtimeASRClient.ASRError.timeout))
+        }
+    }
+
+    private func finishWaiter(_ result: Result<(lang: String, text: String), Error>) {
+        commitTimeoutTask?.cancel()
+        commitTimeoutTask = nil
+        guard let waiter = commitWaiter else { return }
+        commitWaiter = nil
+        waiter.resume(with: result)
+    }
+
+    private func failWaiter(_ error: Error) {
+        if !latestPartial.isEmpty {
+            let lang = QwenRealtimeASRClient.resolveLanguage(
+                serverLang: serverLang, text: latestPartial,
+                candidates: activeCandidates, fallback: activeFallback
+            )
+            finishWaiter(.success((lang, latestPartial)))
+        } else {
+            finishWaiter(.failure(error))
+        }
+    }
+
+    private func closeInternal() async {
+        receiveTask?.cancel()
+        receiveTask = nil
+        commitTimeoutTask?.cancel()
+        commitTimeoutTask = nil
+        if let waiter = commitWaiter {
+            commitWaiter = nil
+            waiter.resume(throwing: CancellationError())
+        }
+        task?.cancel(with: .normalClosure, reason: nil)
+        task = nil
+        urlSession?.invalidateAndCancel()
+        urlSession = nil
+        activeConfigKey = ""
+        latestPartial = ""
+        serverLang = nil
     }
 }
