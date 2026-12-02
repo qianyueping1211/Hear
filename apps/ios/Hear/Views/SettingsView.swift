@@ -355,16 +355,6 @@ struct SettingsView: View {
                     catch { return }
                 }
             }
-            .background(
-                Color.clear
-                    .sheet(isPresented: $showCloudPicker) {
-                        CloudFolderPicker { url in
-                            showCloudPicker = false
-                            if let url { cloud.setFolder(url) }
-                        }
-                        .ignoresSafeArea()
-                    }
-            )
             .sheet(isPresented: $showVoiceSampleRecorder) {
                 VoiceSampleRecorderSheet()
             }
@@ -423,6 +413,14 @@ struct SettingsView: View {
                         .ignoresSafeArea()
                     }
             )
+        }
+        // 使用原生 .fileImporter 选择 iCloud 文件夹（直接由系统 UIKit 弹出，
+        // 避免在 iOS 26 中把 UIDocumentPickerViewController 包在 SwiftUI .sheet 里导致右上角「打开」按钮点不动）
+        .fileImporter(isPresented: $showCloudPicker,
+                      allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                cloud.setFolder(url)
+            }
         }
         // 本地网络权限没开：弹提示告诉用户去哪儿开。
         // （挂在 NavigationStack 上：里面的 Form 上已经有一个 .alert 了，
