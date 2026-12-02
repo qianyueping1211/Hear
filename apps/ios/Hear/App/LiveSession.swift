@@ -4450,12 +4450,12 @@ final class LiveSession: ObservableObject {
         if !qep.isEmpty, qep != qwenASREndpoint { qwenASREndpoint = qep }
         let qak = d.string(forKey: "qwenASRApiKey") ?? ""
         if qak != qwenASRApiKey { qwenASRApiKey = qak }
-        let ob = (d.string(forKey: "openAIASRBaseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !ob.isEmpty, ob != openAIASRBaseURL { openAIASRBaseURL = ob }
-        let om = (d.string(forKey: "openAIASRModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !om.isEmpty, om != openAIASRModel { openAIASRModel = om }
-        let ok = d.string(forKey: "openAIASRApiKey") ?? ""
-        if ok != openAIASRApiKey { openAIASRApiKey = ok }
+        let oaBase = (d.string(forKey: "openAIASRBaseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !oaBase.isEmpty, oaBase != openAIASRBaseURL { openAIASRBaseURL = oaBase }
+        let oaModel = (d.string(forKey: "openAIASRModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !oaModel.isEmpty, oaModel != openAIASRModel { openAIASRModel = oaModel }
+        let oaKey = d.string(forKey: "openAIASRApiKey") ?? ""
+        if oaKey != openAIASRApiKey { openAIASRApiKey = oaKey }
         if !voiceCloneCloud { voiceCloneCloud = true }
         let te = d.string(forKey: "translationEngine") ?? translationEngine
         if te != translationEngine { translationEngine = te }
