@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.173",
+      "version": "0.4.174",
       "versionDate": "2026-12-02",
-      "versionDescription": "fix(ios): rename duplicate local variable om in LiveSession (v0.4.173)",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.173/Hear-iOS-0.4.173.ipa",
-      "size": 28463818,
+      "versionDescription": "fix(ios): pin iCloud syncFolderName to 听见 across locales and fix bookmark/folder matching (v0.4.174)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.174/Hear-iOS-0.4.174.ipa",
+      "size": 28463827,
       "versions": [
+        {
+          "version": "0.4.174",
+          "date": "2026-12-02T13:54:49Z",
+          "localizedDescription": "fix(ios): pin iCloud syncFolderName to 听见 across locales and fix bookmark/folder matching (v0.4.174)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.174/Hear-iOS-0.4.174.ipa",
+          "size": 28463827,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.173",
           "date": "2026-12-02T13:10:38Z",
