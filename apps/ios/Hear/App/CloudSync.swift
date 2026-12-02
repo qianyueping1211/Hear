@@ -114,10 +114,8 @@ final class CloudSync: ObservableObject {
     /// 正在录制中的对话 ID：录制未结束前不上传也不清理本地缓存，避免写入冲突
     var activeRecordingID: UUID? = nil
 
-    static var syncFolderName: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            .flatMap { $0.isEmpty ? nil : $0 } ?? "听见"
-    }
+    /// 固定使用「听见」作为 iCloud 同步目录名（不随系统简/繁/英文界面语言变化，避免切换语言或本地化后找不到原目录）
+    static let syncFolderName = "听见"
 
     /// 已经找到的同步文件夹（找到一次就记下来，不用每次都去问系统）
     private var cachedFolder: URL?
@@ -203,8 +201,11 @@ final class CloudSync: ObservableObject {
         //    （老用户的数据已经在里面了，优先用它）
         if let picked = scopedFolder {
             let name = picked.lastPathComponent
-            if name == Self.syncFolderName {
-                out.append(picked)                                   // 选的就是「听见」
+            let hasExistingManifest = FileManager.default.fileExists(
+                atPath: picked.appendingPathComponent("manifest.json").path
+            )
+            if name == Self.syncFolderName || name == "聽見" || hasExistingManifest {
+                out.append(picked)                                   // 选的就是「听见」或已有同步数据的目录
             } else if name == Self.legacyFolderName {
                 // 之前选的是「听见同步」：新位置是它的上一层里的「听见」
                 out.append(picked.deletingLastPathComponent()
@@ -212,6 +213,7 @@ final class CloudSync: ObservableObject {
                 out.append(picked)                                   // 兜底：还在旧文件夹里
             } else {
                 out.append(picked.appendingPathComponent(Self.syncFolderName, isDirectory: true))
+                out.append(picked)                                   // 兜底：若无法建子目录则直接使用所选目录
             }
         }
         // 2. App 自己的 iCloud 容器：iCloud 云盘里显示为 App 名字的那个目录
@@ -296,7 +298,7 @@ final class CloudSync: ObservableObject {
             return
         }
         do {
-            let data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             UserDefaults.standard.set(data, forKey: Keys.bookmark)
             useFolder(url)
         } catch {
@@ -315,10 +317,11 @@ final class CloudSync: ObservableObject {
         scopedFolder = url
         // 换了文件夹：重新判断设置该用哪边的
         UserDefaults.standard.removeObject(forKey: Keys.settingsHash)
-        hearLog("iCloud 同步：使用 iCloud 云盘里的「\(Self.syncFolderName)」文件夹")
+        hearLog("iCloud 同步：使用所选文件夹「\(url.lastPathComponent)」")
         enabled = true
         // 当场验一下能不能真的写进去（有些位置看得见但写不了）
         verifyWritable()
+        objectWillChange.send()
         scheduleSync(delay: 0.3)
     }
 
