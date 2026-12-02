@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.170",
+      "version": "0.4.171",
       "versionDate": "2026-12-02",
-      "versionDescription": "feat(ios): add direct Alibaba Cloud qwen3-asr-flash-realtime WebSocket ASR engine (v0.4.170)",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.170/Hear-iOS-0.4.170.ipa",
-      "size": 28442256,
+      "versionDescription": "feat(ios): per-model cloud addresses, move Qwen3-ASR under cloud ASR providers, and stream real-time partials (v0.4.171)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.171/Hear-iOS-0.4.171.ipa",
+      "size": 28445039,
       "versions": [
+        {
+          "version": "0.4.171",
+          "date": "2026-12-02T10:30:00Z",
+          "localizedDescription": "feat(ios): per-model cloud addresses, move Qwen3-ASR under cloud ASR providers, and stream real-time partials (v0.4.171)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.171/Hear-iOS-0.4.171.ipa",
+          "size": 28445039,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.170",
           "date": "2026-12-02T10:05:33Z",
