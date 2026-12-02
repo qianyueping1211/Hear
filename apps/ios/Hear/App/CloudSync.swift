@@ -142,15 +142,30 @@ final class CloudSync: ObservableObject {
     private func resolveFolder() -> URL? {
         if let cachedFolder { return cachedFolder }
         openScopedAccess()          // 先把访问权限打开（后面都用同一个 URL 实例）
+        let fm = FileManager.default
+        var lastError: Error?
         for dir in folderCandidates() {
+            var isDir: ObjCBool = false
+            // 目录已存在时直接复用，绝不调用 createDirectory(withIntermediateDirectories: true)，
+            // 避免 iOS 安全作用域书签在校验父目录权限时误抛权限异常。
+            if fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
+                cachedFolder = dir
+                warnedNoAccess = false
+                return dir
+            }
             do {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
                 cachedFolder = dir
                 warnedNoAccess = false
                 return dir
             } catch {
+                lastError = error
+                hearLog("iCloud 同步：无法使用目录「\(dir.lastPathComponent)」：\(error.localizedDescription)", .warning)
                 continue     // 这个位置没权限，试下一个
             }
+        }
+        if let lastError {
+            message = "无法访问所选文件夹：\(lastError.localizedDescription)"
         }
         closeScopedAccess()
         return nil
@@ -298,7 +313,12 @@ final class CloudSync: ObservableObject {
             return
         }
         do {
-            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            let data: Data
+            if let d = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                data = d
+            } else {
+                data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            }
             UserDefaults.standard.set(data, forKey: Keys.bookmark)
             useFolder(url)
         } catch {
