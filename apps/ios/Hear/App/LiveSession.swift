@@ -258,8 +258,22 @@ final class LiveSession: ObservableObject {
             clearCloneTasks()
         }
     }
-    /// 语音识别走云端
+    /// 语音识别走云端（自建模型服务端）
     var usingCloudASR: Bool { asrEngine == "cloud" }
+    /// 语音识别直连阿里云 Qwen3-ASR 实时接口
+    var usingQwenASR: Bool { asrEngine == "qwen_asr" }
+    /// 直连阿里云 Qwen3-ASR 的 WebSocket 地址（支持百炼 / Workspace MaaS）
+    @Published var qwenASREndpoint: String {
+        didSet { save("qwenASREndpoint", qwenASREndpoint) }
+    }
+    /// 直连阿里云 Qwen3-ASR 的 API Key
+    @Published var qwenASRApiKey: String {
+        didSet { save("qwenASRApiKey", qwenASRApiKey) }
+    }
+    var isQwenASRConfigured: Bool {
+        !qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !qwenASRApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     /// 文本翻译走云端
     var usingCloudMT: Bool { translationEngine == "cloud" }
     /// 声音克隆走云端
@@ -734,6 +748,9 @@ final class LiveSession: ObservableObject {
         let accessTok = d.string(forKey: "cloudAccessToken") ?? ""
         cloudAccessToken = accessTok
         CloudClient.accessToken = accessTok
+        let savedQwenEndpoint = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        qwenASREndpoint = savedQwenEndpoint.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : savedQwenEndpoint
+        qwenASRApiKey = d.string(forKey: "qwenASRApiKey") ?? ""
         let cloudOwn = d.object(forKey: "cloudModelAddress") as? [String: String] ?? [:]
         cloudModelAddress = cloudOwn
         let cloudClient = cloud
@@ -2636,7 +2653,8 @@ final class LiveSession: ObservableObject {
                              confirmedSpeech: confirmedSpeech)
             let local = useSense
             let seconds = Double(samples.count) / 16_000
-            let timeout = usingCloudASR ? CloudInferencePolicy.asrBudget(forSamples: samples.count) + 5
+            let timeout = (usingCloudASR || usingQwenASR)
+                ? CloudInferencePolicy.asrBudget(forSamples: samples.count) + 5
                 : min(28, 8 + seconds + (usingAppleASR ? 3 : 0))
             recognition.queue.submit(job, timeout: .seconds(timeout), onOverflow: { [weak self] job in
                 self?.markJobFailed(job.itemID, token: job.token, reason: "识别恢复期间音频已积满")
@@ -2677,7 +2695,7 @@ final class LiveSession: ObservableObject {
     private func previewLoop(_ generation: UUID) async {
         while !Task.isCancelled, let newest = previews.recognition.newest(for: generation) {
             // 正式识别优先。翻译队列不妨碍下一句的原文预览。
-            let cloudPreview = usingCloudASR
+            let cloudPreview = usingCloudASR || usingQwenASR
             if !cloudPreview,
                let next = previews.localRecognitionCadence.waitUntil(segment: newest.id, now: .now) {
                 do { try await Task.sleep(until: next, clock: ContinuousClock()) } catch { return }
@@ -2855,6 +2873,14 @@ final class LiveSession: ObservableObject {
     }
 
     private var sentenceRecognizer: SessionSpeechEngine {
+        if usingQwenASR {
+            let trimmedGlossary = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .qwenRealtime(
+                endpoint: qwenASREndpoint,
+                apiKey: qwenASRApiKey,
+                hotwords: trimmedGlossary.isEmpty ? nil : trimmedGlossary
+            )
+        }
         if usingCloudASR { return .cloud(cloud) }
         return .senseVoice(sense)
     }
@@ -3578,7 +3604,7 @@ final class LiveSession: ObservableObject {
         let a = job.left, b = job.right
         let meetingMode = !talkMode
         let meetingTarget = meetingTargetLang
-        activity = usingCloudASR ? "云端识别中…" : "SenseVoice 识别中…"
+        activity = usingQwenASR ? "Qwen3-ASR 识别中…" : (usingCloudASR ? "云端识别中…" : "SenseVoice 识别中…")
         let forced = job.forced
         let fallback = forced?.id ?? (meetingMode ? "zh" : job.fallback.id)
         let cands = forced.map { [$0.id] } ?? (meetingMode ? supportedLanguages.map(\.id) : [a.id, b.id])
@@ -3588,7 +3614,7 @@ final class LiveSession: ObservableObject {
         let observedLanguage: String?
         let text: String
         let t0 = ContinuousClock.now
-        let engineName = usingCloudASR ? "云端·\(Self.cloudSchemeName(cloudASRScheme))" : "SenseVoice"
+        let engineName = usingQwenASR ? "Qwen3-ASR" : (usingCloudASR ? "云端·\(Self.cloudSchemeName(cloudASRScheme))" : "SenseVoice")
         do {
             // 识别中，实时预览先让路。
             let use = recognition.beginFinal()
@@ -4263,6 +4289,10 @@ final class LiveSession: ObservableObject {
         if cm != cloudModelAddress { cloudModelAddress = cm }
         let cas = d.string(forKey: "cloudASRScheme") ?? "sensevoice+whisper"
         if cas != cloudASRScheme { cloudASRScheme = cas }
+        let qep = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !qep.isEmpty, qep != qwenASREndpoint { qwenASREndpoint = qep }
+        let qak = d.string(forKey: "qwenASRApiKey") ?? ""
+        if qak != qwenASRApiKey { qwenASRApiKey = qak }
         if !voiceCloneCloud { voiceCloneCloud = true }
         let te = d.string(forKey: "translationEngine") ?? translationEngine
         if te != translationEngine { translationEngine = te }

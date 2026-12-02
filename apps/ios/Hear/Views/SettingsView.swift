@@ -26,6 +26,8 @@ struct SettingsView: View {
     @State private var modelTab = 0
     /// 正在配置哪一项：服务（默认地址）或某个模型
     @State private var cloudEdit: CloudEdit?
+    /// 配置直连阿里云 Qwen3-ASR 地址与 API Key
+    @State private var showQwenASREdit = false
     /// 本地网络权限没开：弹提示告诉用户去哪儿开
     @State private var showLocalNetworkHelp = false
 
@@ -144,6 +146,23 @@ struct SettingsView: View {
                 // MARK: 引擎管理（语音识别 / 文本翻译 / 声音克隆）
                 Section {
                     asrEngineRow
+                    if session.asrEngine == "qwen_asr" {
+                        Button {
+                            showQwenASREdit = true
+                        } label: {
+                            HStack {
+                                Label("Qwen3-ASR 地址与 Key", systemImage: "key.horizontal")
+                                Spacer()
+                                Text(session.isQwenASRConfigured ? "已配置" : "未配置")
+                                    .font(.footnote)
+                                    .foregroundStyle(session.isQwenASRConfigured ? .green : .orange)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
                     translationEngineRow
                     voiceCloneEngineRow
                 } header: {
@@ -385,6 +404,16 @@ struct SettingsView: View {
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
             }
+            // 直连阿里云 Qwen3-ASR 实时语音配置
+            .background(
+                Color.clear
+                    .sheet(isPresented: $showQwenASREdit) {
+                        QwenASREditSheet()
+                            .environmentObject(session)
+                            .presentationDetents([.medium, .large])
+                            .presentationDragIndicator(.visible)
+                    }
+            )
             // 本地模型的配置窗口（下载 / 本地导入）
             .sheet(item: $localEdit, onDismiss: { applyLocalEditAction() }) { e in
                 LocalModelSheet(kind: e.kind, title: e.title,
@@ -476,6 +505,7 @@ struct SettingsView: View {
                 Text("本机：苹果自带").tag("apple")
             }
             Text("本机最快：SenseVoice").tag("sensevoice")
+            Text("直连：Qwen3-ASR（阿里云实时）").tag("qwen_asr")
             Text("云端：SenseVoice + Whisper").tag("cloud")
         }
     }
@@ -519,6 +549,8 @@ struct SettingsView: View {
 
         if engine == "sensevoice", !session.isInstalled(.senseVoice) {
             openLocalModelConfiguration(.senseVoice)
+        } else if engine == "qwen_asr", !session.isQwenASRConfigured {
+            showQwenASREdit = true
         } else if engine == "cloud", !isCloudModelConfigured(.asr) {
             openCloudModelConfiguration(.asr)
         }
@@ -1270,6 +1302,111 @@ enum LocalEdit: Identifiable, Hashable {
     var title: String {
         switch self {
         case .model(_, let t): return t
+        }
+    }
+}
+
+/// 直连阿里云 Qwen3-ASR（qwen3-asr-flash-realtime）配置页
+private struct QwenASREditSheet: View {
+    @EnvironmentObject var session: LiveSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var endpoint = ""
+    @State private var apiKey = ""
+    @State private var testing = false
+    @State private var testOK: Bool?
+    @State private var testMessage = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(
+                        "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
+                        text: $endpoint,
+                        axis: .vertical
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .lineLimit(2...4)
+
+                    SecureField("API Key（sk-...）", text: $apiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("阿里云 Qwen3-ASR 实时语音")
+                } footer: {
+                    Text("支持百炼专属 Workspace MaaS 地址（如 wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime）或标准 DashScope 地址。")
+                }
+
+                Section {
+                    Button("填入北京标准地址（默认）") {
+                        endpoint = QwenRealtimeASRClient.standardDashScopeEndpoint
+                    }
+                    Button("填入新加坡国际地址（海外低延迟）") {
+                        endpoint = "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime"
+                    }
+                    Button {
+                        runTest()
+                    } label: {
+                        HStack {
+                            Text(testing ? "正在测试连接…" : "测试连接")
+                            Spacer()
+                            if testing { ProgressView() }
+                        }
+                    }
+                    .disabled(testing || endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if !testMessage.isEmpty {
+                        Text(testMessage)
+                            .font(.footnote)
+                            .foregroundStyle(testOK == true ? .green : .red)
+                    }
+                }
+            }
+            .navigationTitle("配置 Qwen3-ASR")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        session.qwenASREndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                        session.qwenASRApiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                let saved = session.qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                endpoint = saved.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : saved
+                apiKey = session.qwenASRApiKey
+            }
+        }
+    }
+
+    private func runTest() {
+        testing = true
+        testOK = nil
+        testMessage = ""
+        let ep = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let msg = try await QwenRealtimeASRClient.testConnection(endpoint: ep, apiKey: key)
+                await MainActor.run {
+                    testing = false
+                    testOK = true
+                    testMessage = "✅ \(msg)"
+                }
+            } catch {
+                await MainActor.run {
+                    testing = false
+                    testOK = false
+                    testMessage = "❌ \(error.localizedDescription)"
+                }
+            }
         }
     }
 }
