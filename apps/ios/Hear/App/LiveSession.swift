@@ -258,11 +258,13 @@ final class LiveSession: ObservableObject {
             clearCloneTasks()
         }
     }
-    /// 语音识别走自建云端服务
-    var usingCloudASR: Bool { asrEngine == "cloud" && cloudASRProvider != "qwen_realtime" }
+    /// 语音识别走自建聚合服务（SenseVoice + Whisper）
+    var usingCloudASR: Bool { asrEngine == "cloud" && cloudASRProvider == "self_hosted" }
     /// 语音识别走阿里云百炼 Qwen3-ASR 实时接口
     var usingQwenASR: Bool { asrEngine == "cloud" && cloudASRProvider == "qwen_realtime" }
-    /// 云端语音识别提供方："self_hosted"（自建服务）| "qwen_realtime"（阿里云百炼 Qwen3-ASR）
+    /// 语音识别走自建 OpenAI 兼容接口（自建 Qwen3）
+    var usingOpenAIASR: Bool { asrEngine == "cloud" && cloudASRProvider == "openai_asr" }
+    /// 云端语音识别提供方："self_hosted"（自建）| "openai_asr"（自建 Qwen3）| "qwen_realtime"（阿里云 Qwen3-ASR）
     @Published var cloudASRProvider: String {
         didSet {
             save("cloudASRProvider", cloudASRProvider)
@@ -283,6 +285,21 @@ final class LiveSession: ObservableObject {
     var isQwenASRConfigured: Bool {
         !qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !qwenASRApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// 自建 Qwen3（OpenAI 兼容 /v1/audio/transcriptions）地址、模型名与 API Key
+    @Published var openAIASRBaseURL: String {
+        didSet { save("openAIASRBaseURL", openAIASRBaseURL) }
+    }
+    @Published var openAIASRApiKey: String {
+        didSet { save("openAIASRApiKey", openAIASRApiKey) }
+    }
+    @Published var openAIASRModel: String {
+        didSet { save("openAIASRModel", openAIASRModel) }
+    }
+    var isOpenAIASRConfigured: Bool {
+        !openAIASRBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !openAIASRModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !openAIASRApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     /// 文本翻译走云端
     var usingCloudMT: Bool { translationEngine == "cloud" }
@@ -326,6 +343,7 @@ final class LiveSession: ObservableObject {
     /// 在线模型那边是不是已经有东西了（任意云端模型已单独配置）
     var hasOnlineModel: Bool {
         if cloudASRProvider == "qwen_realtime" && isQwenASRConfigured { return true }
+        if cloudASRProvider == "openai_asr" && isOpenAIASRConfigured { return true }
         for m in CloudModel.allCases {
             let a = cloudEffectiveAddress(m).trimmingCharacters(in: .whitespacesAndNewlines)
             if !a.isEmpty { return true }
@@ -774,6 +792,11 @@ final class LiveSession: ObservableObject {
         let savedQwenEndpoint = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         qwenASREndpoint = savedQwenEndpoint.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : savedQwenEndpoint
         qwenASRApiKey = d.string(forKey: "qwenASRApiKey") ?? ""
+        let savedOpenAIBase = (d.string(forKey: "openAIASRBaseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        openAIASRBaseURL = savedOpenAIBase.isEmpty ? OpenAIASRClient.defaultBaseURL : savedOpenAIBase
+        let savedOpenAIModel = (d.string(forKey: "openAIASRModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        openAIASRModel = savedOpenAIModel.isEmpty ? OpenAIASRClient.defaultModel : savedOpenAIModel
+        openAIASRApiKey = d.string(forKey: "openAIASRApiKey") ?? ""
         cloudModelAddress = cloudOwn
         let cloudClient = cloud
         Task {
@@ -807,7 +830,11 @@ final class LiveSession: ObservableObject {
             d.set("cloud", forKey: "asrEngine")
             d.set("qwen_realtime", forKey: "cloudASRProvider")
         } else {
-            cloudASRProvider = (savedProvider == "qwen_realtime") ? "qwen_realtime" : "self_hosted"
+            if savedProvider == "qwen_realtime" || savedProvider == "openai_asr" {
+                cloudASRProvider = savedProvider
+            } else {
+                cloudASRProvider = "self_hosted"
+            }
             if !savedASR.isEmpty {
                 let normalized = Self.normalizedASREngine(savedASR)
                 asrEngine = normalized
@@ -2734,7 +2761,7 @@ final class LiveSession: ObservableObject {
                              confirmedSpeech: confirmedSpeech)
             let local = useSense
             let seconds = Double(samples.count) / 16_000
-            let timeout = (usingCloudASR || usingQwenASR)
+            let timeout = (usingCloudASR || usingQwenASR || usingOpenAIASR)
                 ? CloudInferencePolicy.asrBudget(forSamples: samples.count) + 5
                 : min(28, 8 + seconds + (usingAppleASR ? 3 : 0))
             recognition.queue.submit(job, timeout: .seconds(timeout), onOverflow: { [weak self] job in
@@ -2776,7 +2803,7 @@ final class LiveSession: ObservableObject {
     private func previewLoop(_ generation: UUID) async {
         while !Task.isCancelled, let newest = previews.recognition.newest(for: generation) {
             // 正式识别优先。翻译队列不妨碍下一句的原文预览。
-            let cloudPreview = usingCloudASR || usingQwenASR
+            let cloudPreview = usingCloudASR || usingQwenASR || usingOpenAIASR
             if !cloudPreview,
                let next = previews.localRecognitionCadence.waitUntil(segment: newest.id, now: .now) {
                 do { try await Task.sleep(until: next, clock: ContinuousClock()) } catch { return }
@@ -2980,6 +3007,15 @@ final class LiveSession: ObservableObject {
             return .qwenRealtime(
                 endpoint: qwenASREndpoint,
                 apiKey: qwenASRApiKey,
+                hotwords: trimmedGlossary.isEmpty ? nil : trimmedGlossary
+            )
+        }
+        if usingOpenAIASR {
+            let trimmedGlossary = glossary.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .openAIASR(
+                baseURL: openAIASRBaseURL,
+                apiKey: openAIASRApiKey,
+                model: openAIASRModel,
                 hotwords: trimmedGlossary.isEmpty ? nil : trimmedGlossary
             )
         }
@@ -3706,7 +3742,8 @@ final class LiveSession: ObservableObject {
         let a = job.left, b = job.right
         let meetingMode = !talkMode
         let meetingTarget = meetingTargetLang
-        activity = usingQwenASR ? "Qwen3-ASR 识别中…" : (usingCloudASR ? "云端识别中…" : "SenseVoice 识别中…")
+        activity = usingOpenAIASR ? "自建 Qwen3 识别中…"
+            : (usingQwenASR ? "Qwen3-ASR 识别中…" : (usingCloudASR ? "云端识别中…" : "SenseVoice 识别中…"))
         let forced = job.forced
         let fallback = forced?.id ?? (meetingMode ? "zh" : job.fallback.id)
         let cands = forced.map { [$0.id] } ?? (meetingMode ? supportedLanguages.map(\.id) : [a.id, b.id])
@@ -3716,7 +3753,8 @@ final class LiveSession: ObservableObject {
         let observedLanguage: String?
         let text: String
         let t0 = ContinuousClock.now
-        let engineName = usingQwenASR ? "Qwen3-ASR" : (usingCloudASR ? "云端·\(Self.cloudSchemeName(cloudASRScheme))" : "SenseVoice")
+        let engineName = usingOpenAIASR ? "自建 Qwen3"
+            : (usingQwenASR ? "Qwen3-ASR" : (usingCloudASR ? "云端·\(Self.cloudSchemeName(cloudASRScheme))" : "SenseVoice"))
         do {
             // 识别中，实时预览先让路。
             let use = recognition.beginFinal()
@@ -4406,12 +4444,18 @@ final class LiveSession: ObservableObject {
         let cas = d.string(forKey: "cloudASRScheme") ?? "sensevoice+whisper"
         if cas != cloudASRScheme { cloudASRScheme = cas }
         let cap = d.string(forKey: "cloudASRProvider") ?? "self_hosted"
-        let normCap = (cap == "qwen_realtime") ? "qwen_realtime" : "self_hosted"
+        let normCap = (cap == "qwen_realtime" || cap == "openai_asr") ? cap : "self_hosted"
         if normCap != cloudASRProvider { cloudASRProvider = normCap }
         let qep = (d.string(forKey: "qwenASREndpoint") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !qep.isEmpty, qep != qwenASREndpoint { qwenASREndpoint = qep }
         let qak = d.string(forKey: "qwenASRApiKey") ?? ""
         if qak != qwenASRApiKey { qwenASRApiKey = qak }
+        let ob = (d.string(forKey: "openAIASRBaseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ob.isEmpty, ob != openAIASRBaseURL { openAIASRBaseURL = ob }
+        let om = (d.string(forKey: "openAIASRModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !om.isEmpty, om != openAIASRModel { openAIASRModel = om }
+        let ok = d.string(forKey: "openAIASRApiKey") ?? ""
+        if ok != openAIASRApiKey { openAIASRApiKey = ok }
         if !voiceCloneCloud { voiceCloneCloud = true }
         let te = d.string(forKey: "translationEngine") ?? translationEngine
         if te != translationEngine { translationEngine = te }
@@ -4549,6 +4593,9 @@ final class LiveSession: ObservableObject {
     func cloudStatusText(_ model: CloudModel) -> String {
         if model == .asr && cloudASRProvider == "qwen_realtime" {
             return isQwenASRConfigured ? Self.cloudStatusOK : Self.cloudStatusUnset
+        }
+        if model == .asr && cloudASRProvider == "openai_asr" {
+            return isOpenAIASRConfigured ? Self.cloudStatusOK : Self.cloudStatusUnset
         }
         return cloudStatus[model.rawValue] ?? Self.cloudStatusChecking
     }

@@ -556,6 +556,9 @@ struct SettingsView: View {
         if model == .asr && session.cloudASRProvider == "qwen_realtime" {
             return session.isQwenASRConfigured
         }
+        if model == .asr && session.cloudASRProvider == "openai_asr" {
+            return session.isOpenAIASRConfigured
+        }
         return !session.cloudOwnAddress(model)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
@@ -891,6 +894,10 @@ struct CloudEditSheet: View {
     /// 阿里云 Qwen3-ASR 地址与 API Key
     @State private var qwenEndpoint: String = ""
     @State private var qwenApiKey: String = ""
+    /// 自建 Qwen3（OpenAI 兼容）地址、模型名与 API Key
+    @State private var openAIBaseURL: String = ""
+    @State private var openAIModel: String = ""
+    @State private var openAIApiKey: String = ""
 
     @State private var status: String? = nil
     @State private var statusOK: Bool? = nil
@@ -901,6 +908,10 @@ struct CloudEditSheet: View {
 
     private var isQwenASR: Bool {
         target.model == .asr && asrProvider == "qwen_realtime"
+    }
+
+    private var isOpenAIASR: Bool {
+        target.model == .asr && asrProvider == "openai_asr"
     }
 
     /// 访问口令（电脑上开了"要求口令"才填）
@@ -918,6 +929,7 @@ struct CloudEditSheet: View {
                     Section {
                         Picker("模型提供方", selection: $asrProvider) {
                             Text("自建").tag("self_hosted")
+                            Text("自建 Qwen3").tag("openai_asr")
                             Text("阿里云 Qwen3-ASR").tag("qwen_realtime")
                         }
                     } header: {
@@ -925,7 +937,24 @@ struct CloudEditSheet: View {
                     }
                 }
 
-                if isQwenASR {
+                if isOpenAIASR {
+                    Section {
+                        TextField("https://asr.yueping.cc/v1", text: $openAIBaseURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        TextField("Qwen/Qwen3-ASR-1.7B", text: $openAIModel)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("API Key（sk-...）", text: $openAIApiKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("自建 Qwen3（OpenAI 兼容）")
+                    } footer: {
+                        Text("已默认预填地址与模型名，填入 API Key 即可使用（兼容 vLLM / OpenAI `/v1/audio/transcriptions`）。")
+                    }
+                } else if isQwenASR {
                     Section {
                         TextField(
                             "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime",
@@ -1037,7 +1066,7 @@ struct CloudEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        if isQwenASR || !verifySpecialAddress(save: true) {
+                        if isQwenASR || isOpenAIASR || !verifySpecialAddress(save: true) {
                             save()
                             dismiss()
                         }
@@ -1057,6 +1086,11 @@ struct CloudEditSheet: View {
                     let savedEp = session.qwenASREndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
                     qwenEndpoint = savedEp.isEmpty ? QwenRealtimeASRClient.standardDashScopeEndpoint : savedEp
                     qwenApiKey = session.qwenASRApiKey
+                    let savedOB = session.openAIASRBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    openAIBaseURL = savedOB.isEmpty ? OpenAIASRClient.defaultBaseURL : savedOB
+                    let savedOM = session.openAIASRModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                    openAIModel = savedOM.isEmpty ? OpenAIASRClient.defaultModel : savedOM
+                    openAIApiKey = session.openAIASRApiKey
                     fixSchemeIfNeeded()
                     if asrProvider == "self_hosted", !address.isEmpty {
                         Task { await session.refreshCloudStatus() }
@@ -1110,6 +1144,14 @@ struct CloudEditSheet: View {
                 session.qwenASRApiKey = qwenApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
                 return
             }
+            if asrProvider == "openai_asr" {
+                let b = openAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                let mdl = openAIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                session.openAIASRBaseURL = b.isEmpty ? OpenAIASRClient.defaultBaseURL : b
+                session.openAIASRModel = mdl.isEmpty ? OpenAIASRClient.defaultModel : mdl
+                session.openAIASRApiKey = openAIApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                return
+            }
             session.cloudASRScheme = asrScheme
         }
         let v = normalized(address)
@@ -1119,6 +1161,32 @@ struct CloudEditSheet: View {
     }
 
     private func test() {
+        if isOpenAIASR {
+            let base = openAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mdl = openAIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = openAIApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !base.isEmpty, !mdl.isEmpty else {
+                status = "请先填写 Base URL 与模型名"
+                statusOK = false
+                return
+            }
+            busy = true
+            status = nil
+            statusOK = nil
+            Task {
+                do {
+                    let msg = try await OpenAIASRClient.testConnection(baseURL: base, apiKey: key, model: mdl)
+                    busy = false
+                    status = "✅ \(msg)"
+                    statusOK = true
+                } catch {
+                    busy = false
+                    status = "❌ \(error.localizedDescription)"
+                    statusOK = false
+                }
+            }
+            return
+        }
         if isQwenASR {
             let ep = qwenEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = qwenApiKey.trimmingCharacters(in: .whitespacesAndNewlines)

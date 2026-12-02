@@ -63,6 +63,9 @@ final class CloudSync: ObservableObject {
         "cloudASRProvider",
         "qwenASREndpoint",
         "qwenASRApiKey",
+        "openAIASRBaseURL",
+        "openAIASRApiKey",
+        "openAIASRModel",
         "saveFullRecording",
     ]
     private static let settingKeys = legacySettingKeys + addedSettingKeys
