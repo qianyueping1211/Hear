@@ -11,15 +11,15 @@
       "name": "听见",
       "bundleIdentifier": "hear.yueping1211.asia.app",
       "type": 1,
-      "version": "0.4.169",
-      "versionDate": "2026-12-01T11:47:24+00:00",
-      "versionDescription": "fix(ios): use UIKit UIDocumentPickerViewController(asCopy: true) and declare GGUF UTType for model import (v0.4.169)",
+      "version": "0.4.170",
+      "versionDate": "2026-12-02T10:05:33+00:00",
+      "versionDescription": "feat(ios): add direct Alibaba Cloud qwen3-asr-flash-realtime WebSocket ASR engine (v0.4.170)",
       "lock": "0",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.169/Hear-iOS-0.4.169.ipa",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.170/Hear-iOS-0.4.170.ipa",
       "isLanZouCloud": "0",
       "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
       "tintColor": "0F766E",
-      "size": "28394303"
+      "size": "28442256"
     }
   ]
 }
