@@ -11,15 +11,15 @@
       "name": "听见",
       "bundleIdentifier": "hear.yueping1211.asia.app",
       "type": 1,
-      "version": "0.4.171",
-      "versionDate": "2026-12-02T10:30:00+00:00",
-      "versionDescription": "feat(ios): per-model cloud addresses, move Qwen3-ASR under cloud ASR providers, and stream real-time partials (v0.4.171)",
+      "version": "0.4.172",
+      "versionDate": "2026-12-02T11:03:30+00:00",
+      "versionDescription": "fix(ios): fix iCloud folder picker open button and keep cloud model/provider rows single-line (v0.4.172)",
       "lock": "0",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.171/Hear-iOS-0.4.171.ipa",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.172/Hear-iOS-0.4.172.ipa",
       "isLanZouCloud": "0",
       "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
       "tintColor": "0F766E",
-      "size": "28445039"
+      "size": "28446003"
     }
   ]
 }

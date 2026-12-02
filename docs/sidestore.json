@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.171",
+      "version": "0.4.172",
       "versionDate": "2026-12-02",
-      "versionDescription": "feat(ios): per-model cloud addresses, move Qwen3-ASR under cloud ASR providers, and stream real-time partials (v0.4.171)",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.171/Hear-iOS-0.4.171.ipa",
-      "size": 28445039,
+      "versionDescription": "fix(ios): fix iCloud folder picker open button and keep cloud model/provider rows single-line (v0.4.172)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.172/Hear-iOS-0.4.172.ipa",
+      "size": 28446003,
       "versions": [
+        {
+          "version": "0.4.172",
+          "date": "2026-12-02T11:03:30Z",
+          "localizedDescription": "fix(ios): fix iCloud folder picker open button and keep cloud model/provider rows single-line (v0.4.172)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.172/Hear-iOS-0.4.172.ipa",
+          "size": 28446003,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.171",
           "date": "2026-12-02T10:30:00Z",
