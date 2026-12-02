@@ -20,12 +20,20 @@
       "iconURL": "https://raw.githubusercontent.com/qianyueping1211/Hear/main/docs/icon.png",
       "tintColor": "#0F766E",
       "category": "utilities",
-      "version": "0.4.174",
+      "version": "0.4.175",
       "versionDate": "2026-12-02",
-      "versionDescription": "fix(ios): pin iCloud syncFolderName to 听见 across locales and fix bookmark/folder matching (v0.4.174)",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.174/Hear-iOS-0.4.174.ipa",
-      "size": 28463827,
+      "versionDescription": "fix(ios): reuse existing iCloud folder before createDirectory and surface exact error (v0.4.175)",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.175/Hear-iOS-0.4.175.ipa",
+      "size": 28470019,
       "versions": [
+        {
+          "version": "0.4.175",
+          "date": "2026-12-02T14:55:39Z",
+          "localizedDescription": "fix(ios): reuse existing iCloud folder before createDirectory and surface exact error (v0.4.175)",
+          "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.175/Hear-iOS-0.4.175.ipa",
+          "size": 28470019,
+          "minOSVersion": "18.0"
+        },
         {
           "version": "0.4.174",
           "date": "2026-12-02T13:54:49Z",
