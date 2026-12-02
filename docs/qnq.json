@@ -11,15 +11,15 @@
       "name": "听见",
       "bundleIdentifier": "hear.yueping1211.asia.app",
       "type": 1,
-      "version": "0.4.172",
-      "versionDate": "2026-12-02T11:03:30+00:00",
-      "versionDescription": "fix(ios): fix iCloud folder picker open button and keep cloud model/provider rows single-line (v0.4.172)",
+      "version": "0.4.173",
+      "versionDate": "2026-12-02T13:10:38+00:00",
+      "versionDescription": "fix(ios): rename duplicate local variable om in LiveSession (v0.4.173)",
       "lock": "0",
-      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.172/Hear-iOS-0.4.172.ipa",
+      "downloadURL": "https://github.com/qianyueping1211/Hear/releases/download/v0.4.173/Hear-iOS-0.4.173.ipa",
       "isLanZouCloud": "0",
       "iconURL": "https://cdn.jsdelivr.net/gh/qianyueping1211/Hear@main/docs/icon.png",
       "tintColor": "0F766E",
-      "size": "28446003"
+      "size": "28463818"
     }
   ]
 }
